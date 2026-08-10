@@ -4,9 +4,18 @@
   unit-of-analysis decision, not a null-handling fix (see PROGRESS.md,
   2026-08-06, "T-100 service class filter"). Source: 14 CFR 291.45(c)(1).
   G/P are cargo-only, L is nonscheduled/charter; none compete on posted
-  fares the way scheduled passenger service does, and this filter also
-  removes 100% of the blank-UNIQUE_CARRIER rows found in Module 1 as a
-  byproduct, not the mechanism.
+  fares the way scheduled passenger service does.
+
+  Corrected 2026-08-10: this filter does NOT remove 100% of blank-
+  UNIQUE_CARRIER rows -- that was true on the 1-month smoke test (all 48
+  blanks were CLASS='L') but false at full scale: 51 of 3,362,519 CLASS='F'
+  rows also have a blank UNIQUE_CARRIER (small carriers, same pattern as
+  the L-class case -- CARRIER is always populated for these rows, e.g.
+  carrier '2HQ' on EWB/HPN/SRQ/PWM/MLB/VRB commuter routes in 2018). This
+  is the coalesce(UNIQUE_CARRIER, CARRIER) fix the original Module 1 note
+  flagged as an alternative to the CLASS filter but never implemented,
+  since the CLASS filter alone looked sufficient on the smoke-test sample.
+  See PROGRESS.md for the full-scale finding.
 #}
 
 with source as (
@@ -17,7 +26,7 @@ with source as (
         MONTH                 as month,
         ORIGIN                as origin,
         DEST                  as dest,
-        UNIQUE_CARRIER        as unique_carrier,
+        coalesce(nullif(UNIQUE_CARRIER, ''), CARRIER) as unique_carrier,
         CARRIER               as carrier,
         AIRLINE_ID            as airline_id,
         DEPARTURES_SCHEDULED  as departures_scheduled,

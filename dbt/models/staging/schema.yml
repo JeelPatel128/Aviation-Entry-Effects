@@ -84,7 +84,18 @@ models:
         tests:
           - accepted_values: {arguments: {values: ['F']}}
       - name: unique_carrier
-        tests: [not_null]
+        tests:
+          - not_null
+          # not_null alone missed this: BTS's raw UNIQUE_CARRIER field is
+          # blank as an empty string, not SQL NULL, on 51 of 3,362,519
+          # CLASS='F' rows (found 2026-08-10, full-scale sweep -- the
+          # 1-month smoke test happened to have zero F-class blanks, so
+          # this slipped through a "0 error" dbt build). Fixed upstream via
+          # coalesce(nullif(UNIQUE_CARRIER,''), CARRIER); this test is the
+          # regression guard so an empty-string blank can't pass silently
+          # again the way it did before.
+          - dbt_utils.expression_is_true:
+              arguments: {expression: "!= ''"}
       - name: origin
         tests: [not_null]
       - name: dest
