@@ -1,0 +1,146 @@
+# Competitive Entry Effects in US Domestic Aviation
+
+Research question: when a low-cost carrier enters a route, how much do
+incumbent fares fall, how long does the effect last, and which routes are
+most exposed? See `aviation_entry_effects_build_plan.md` for full scope and
+`PROGRESS.md` for build status, design decisions, and their reasoning.
+
+## Setup
+
+```bash
+python3.11 -m venv .venv
+./.venv/bin/pip install -r requirements.txt
+cp .env.example .env   # fill in after a GCP project exists (see PROGRESS.md)
+```
+
+## Ingestion
+
+```bash
+./.venv/bin/python -m src.ingest.download_all --dataset all --start 2015-1 --end latest
+./.venv/bin/python -m src.ingest.audit_row_counts   # row-count anomaly check
+```
+
+Cache-first, resumable, rate-limited (deliberately not optimized for
+speed — see PROGRESS.md). Only one instance may run at a time; a PID lock
+at `data/cache/download.lock` enforces this, not just the instruction to
+launch it one way.
+
+## ⚠️ Do not delete `data/raw/` or `data/cache/`
+
+Both are gitignored (raw data is never committed — the fetch script is) and
+both are load-bearing, not disposable scratch space:
+
+- **`data/raw/<dataset>/*.zip`** — every BTS source file ever downloaded,
+  kept even after being converted to the pruned Parquet cache used
+  everywhere downstream. This is what makes every pruning decision in this
+  project *reversible without a new network request*. Concretely: `ItinID`
+  was dropped from the DB1B Market/Coupon Parquet schema (see PROGRESS.md,
+  2026-08-06, "Reconsider dropping ItinID") specifically because it didn't
+  fit the BigQuery storage budget — but that call is only cheap to revisit
+  because the raw zips (which still contain `ItinID`) were never deleted.
+  Reclaim this space and that reversal now requires re-downloading ~14 GB
+  from BTS instead of a few minutes of local reprocessing.
+- **`data/cache/ingestion_audit.csv`** — the only record of what was
+  actually downloaded, when, and with what row count. It's also the input
+  to the row-count anomaly check (`audit_row_counts.py`) and — going
+  forward — a Module 1 acceptance criterion depends on it.
+- **`data/cache/download.lock`** — self-managing (written and removed by
+  the downloader itself); don't hand-delete it while a pull is running.
+
+**No cleanup tooling exists that touches either directory.** Confirmed by
+inspection, not assumption: there is no Makefile, no `clean.sh`, no cron
+job, nothing in `.gitignore` that executes anything (`.gitignore` only
+controls what `git add` picks up — it cannot and does not delete files).
+The only thing that writes to `data/raw/` or `data/cache/` is
+`src/ingest/*`, and every write in that code path is cache-first (skips
+existing valid files) or additive (the audit log), never destructive. If
+that ever changes, it needs to be flagged here the same way this section
+itself was added.
+
+### Reversal procedure: adding `ItinID` back
+
+1. Edit `src/common/schemas.py`: add `"ItinID"` to `REQUIRED_COLUMNS["db1b_market"]`
+   and `REQUIRED_COLUMNS["db1b_coupon"]`, and to the corresponding
+   `INTEGER_COLUMNS` lists (not `FLOAT_COLUMNS`, not left to default to
+   `category` — see PROGRESS.md for why: dictionary encoding measured worse
+   than `Int64` for this column).
+2. Delete only the derived Parquet cache, not the raw zips:
+   `rm -rf data/raw/db1b_market_parquet data/raw/db1b_coupon_parquet`
+3. Re-run the downloader for just those two datasets:
+   `./.venv/bin/python -m src.ingest.download_all --dataset db1b_market --end latest`
+   `./.venv/bin/python -m src.ingest.download_all --dataset db1b_coupon --end latest`
+   Every zip is already cached, so this makes **zero new network requests**
+   — it only re-reads each cached zip and re-writes its Parquet file with
+   `ItinID` included. Expected runtime: CPU-bound Parquet conversion only,
+   observed at a few seconds per quarter during this project's own
+   development — order of 10-20 minutes for the full 2015–present window
+   across both datasets, versus multiple hours to re-download from BTS.
+4. Re-run `dbt build` once Module 2 exists, and re-check the BigQuery
+   storage estimate in `PROGRESS.md` before loading — adding `ItinID` back
+   was measured to cost ~2.73 GB against a ~2.74 GB storage margin at the
+   time this was written; that margin may have moved since.
+
+## dbt (staging layer)
+
+```bash
+cd dbt
+DBT_PROFILES_DIR=. ../.venv/bin/dbt deps
+DBT_PROFILES_DIR=. ../.venv/bin/dbt build --target duckdb_dev
+DBT_PROFILES_DIR=. ../.venv/bin/dbt docs generate --target duckdb_dev
+../.venv/bin/python funnel_report.py   # rows-in/rows-out per cleaning rule
+```
+
+Must be run from `dbt/` — DuckDB resolves `read_parquet()` paths relative
+to the invoking process's cwd. `bigquery` is a stubbed target (see
+`profiles.yml`), not wired up until a GCP project exists.
+
+## Limitations
+
+This project treats "not sourced" and "wrong" as different problems that
+need different fixes — a judgment call, clearly labeled, is fine to keep;
+a judgment call that reads like a fact is not. `PROGRESS.md` (2026-08-06,
+"unsourced-assumption audit") has the full table with origins and
+confidence levels for every constant, threshold, grouping, and code list
+in the pipeline. The load-bearing ones:
+
+- **DB1B's usable window ends at 2025 Q2, permanently**, not on a rolling
+  reporting lag. BTS discontinued the quarterly 10%-sample DB1B survey
+  effective July 2025, replaced by DB1C/OD40 (monthly, 40% sample) — see
+  `PROGRESS.md` for the primary-source citation. Extending past 2025 Q2
+  needs a new DB1C ingestion path, not yet built. OTP and T-100 are
+  unaffected (still monthly).
+- **DB1B Market's $50 fare floor** is DOT's own stated average-fare
+  screening practice (moderate confidence — an official but informal
+  citation, no primary methodology PDF found with an exact number). The
+  99.5th-percentile ceiling has no BTS-specific backing either way and is
+  build-plan judgment (a common trimming convention).
+- **The single-carrier restriction drops rows very unevenly**, and this
+  matters for the causal design specifically: routes never served by a
+  designated LCC/ULCC in the study window lose 59.3% of raw rows to this
+  filter, vs. 14.2% for routes that are ever LCC-served (measured on the
+  complete `db1b_market`, all 42 quarters). Non-hub/non-hub routes lose
+  29.7% vs. 5.7% for hub-to-hub. Since LCC entry concentrates on
+  point-to-point routes and the never-treated control pool draws
+  disproportionately from the worse-retention population, **treated and
+  control routes carry systematically different measurement quality before
+  Module 4 estimates anything.** The filter itself was not changed on this
+  finding (per design decision) — it's tested instead via a Module 4
+  robustness check added for this purpose: re-estimate including interline
+  itineraries with an allocated fare, and check whether the headline result
+  survives.
+- **Metro-area collapsing**: 7 of 8 groups verified exactly against BTS's
+  own `CityMarketID` field. The 8th (MIA/FLL/PBI) is *not* supported by
+  BTS's internal grouping (which splits PBI out) but *is* supported by the
+  official OMB Metropolitan Statistical Area definition (CBSA 33100),
+  which is what it's kept on.
+- **Judgment calls carried forward as judgment, not fact**: the COVID
+  exclusion window's exact quarter boundaries, the designated-entrant
+  carrier list, the CPI base quarter (2015 Q1), the fare-distribution
+  stability test's 8-quarter/3σ window, and Module 3's (not yet built)
+  500-passenger treatment threshold and T+1 persistence rule are all
+  build-plan or project design decisions, not externally sourced facts.
+  Flagged here specifically so none of them get mistaken for one later.
+- **`stg_acs_metro` is not built.** Census ACS requires a registration key
+  (confirmed directly, not assumed — the keyless endpoint returns
+  `X-DataWebAPI-KeyError: 1`); BEA (GDP) needs one too. Blocked on the
+  user obtaining and providing these.

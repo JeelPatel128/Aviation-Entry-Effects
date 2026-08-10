@@ -1,0 +1,1298 @@
+# Progress — Competitive Entry Effects in US Domestic Aviation
+
+Source of truth for scope: `aviation_entry_effects_build_plan.md`.
+This file is the memory across context resets. Trust it over recollection.
+
+## Module status
+
+| # | Module | Status |
+|---|---|---|
+| 1 | Data acquisition and landing | Local ingestion complete (357/358 periods; 1 genuinely not-yet-published). BigQuery load + published-record-count check still blocked on GCP — not PASSED yet. |
+| 2 | dbt modeling layer | Staging complete on DuckDB dev target, `dbt build` green (36 pass / 3 warn / 0 error), awaiting review. Intermediate/mart layers not started. BigQuery cutover blocked on GCP. |
+| 3 | Entry event construction | NOT_STARTED |
+| 4 | Causal estimation | NOT_STARTED |
+| 5 | LLM extraction and eval | NOT_STARTED |
+| 6 | Decision layer (Streamlit) | NOT_STARTED |
+| 7 | Write-up and repo | NOT_STARTED |
+
+---
+
+## Acceptance-criteria amendment log
+
+Changes to acceptance criteria are never silent. Each entry: what changed,
+why, what triggered it.
+
+### 2026-08-06 — Module 1, null-check criterion moved from raw to staging
+
+**Before:** "Zero rows with null origin, destination, or carrier" (ambiguous
+about which layer).
+**After:** "Zero rows with null origin, destination, or carrier in the
+staging layer output. Raw layer preserves source exactly; any discrepancy
+between raw and source is logged in the ingestion audit with a documented
+cause."
+**Why:** the criterion as written couldn't coexist with the other Module 1
+criterion ("row counts within 5% of BTS published record counts") — you
+can't audit raw row counts against the source if raw has already been
+silently modified to satisfy a different criterion. Raw must be a faithful
+copy of source; cleaning is staging's job.
+**Triggered by:** the smoke-test finding that T-100 Segment has 48/29,825
+rows (0.16%) with a blank `UNIQUE_CARRIER` — real BTS source data
+(`CLASS='L'`, non-scheduled service), not a load defect. See below for the
+resolution (service-class filter, not a null filter).
+**Edited in:** `aviation_entry_effects_build_plan.md` Module 1 acceptance
+criteria (inline amendment note), this file.
+
+### 2026-08-06 — Module 3/4, event-study inclusion window: 8/8 → 4/4 clean quarters
+
+**Before:** implicit 8-quarters-pre / 8-quarters-post window for the event
+study (Module 4 Step 3: "Eight quarters pre, eight post"), with no explicit
+cohort-inclusion rule stated in Module 3 at all.
+**After:** an entry quarter is included in the estimation sample if it has
+**4 consecutive clean quarters before and 4 after** (not 8/8). The event
+study is still *reported* out to ±8 using whichever cohorts have data at
+each horizon (Callaway-Sant'Anna's ATT(g,t) doesn't require a balanced
+panel), with a cohort-count panel plotted beneath the coefficient plot at
+every event time, and estimation is run and reported separately for
+pre-COVID vs. post-COVID entry cohorts before any pooled headline number.
+**Why — the arithmetic (independently verified against the actual DB1B
+probe result from this session, `data/cache/historical_pull.log`, which
+found DB1B available through 2025 Q2):**
+
+Study window 2015 Q1–2025 Q2, COVID-excluded 2020 Q1–2021 Q4 removed, leaves
+two contiguous usable runs: **2015 Q1–2019 Q4** (20 quarters) and **2022
+Q1–2025 Q2** (14 quarters).
+
+| Rule | Pre-COVID cohort quarters | Post-COVID cohort quarters | Total |
+|---|---|---|---|
+| Old: 8 pre / 8 post | 2017 Q1–2017 Q4 (4) | none — earliest-with-8-pre (2024 Q1) is *after* latest-with-8-post (2023 Q2), zero overlap | **4** |
+| New: 4 pre / 4 post | 2016 Q1–2018 Q4 (12) | 2023 Q1–2024 Q2 (6) | **18** |
+
+The old rule produces **4 distinct entry quarters against Module 3's own
+acceptance criterion of at least 12** — it fails by construction, not by bad
+luck in a particular run. The new rule produces 18, comfortably clearing the
+12-quarter minimum, with real representation on both sides of COVID.
+**Caveat on verification**: this used the already-completed DB1B probe
+result and the local ingestion audit/cache from this session (no new
+network calls, per instruction on this round) — it assumes no undocumented
+gaps in BTS's DB1B publication between 2015 Q1 and 2025 Q2. That's a
+standard assumption for this continuously-published series and consistent
+with every quarter downloaded so far having succeeded on the first attempt,
+but it has not been exhaustively re-verified against a fresh BTS probe.
+**Triggered by:** direct user instruction after independently running this
+arithmetic themselves.
+**Edited in:** `aviation_entry_effects_build_plan.md` Module 3 (new task 5,
+"Cohort inclusion window"; amended acceptance criteria) and Module 4 (Step 3
+rewritten, new Step 3b added, amended acceptance criteria), this file.
+
+### 2026-08-06 — Module 1, added: row-count anomaly check
+
+**Added:** a new Module 1 acceptance criterion — for each of the four
+datasets, no period's row count may fall below 60% or above 160% of the
+median of its 4 nearest neighbouring periods (2 preceding, 2 following).
+Flagged periods are reported (count + neighbour median), not fixed.
+**Why:** the existing "every expected quarter present, no gaps" criterion
+only catches a period that fails to download entirely. It does not catch a
+period that downloads cleanly but has an anomalously low or high row count
+— a more common BTS reporting problem, and one that never shows up as a
+download failure. Left undetected, it would surface for the first time as
+an unexplained kink in a Module 4 event-study coefficient instead of as a
+known, already-flagged data issue caught before estimation started.
+**Implementation note:** the check has a real, documented limitation, not
+swept under the rug — see `tests/test_audit_row_counts.py::
+test_outlier_can_cascade_into_a_false_flag_on_its_neighbor`. A genuine
+outlier is itself one of its neighbour's "4 nearest," so it can drag that
+neighbour's local median enough to flag an otherwise-normal period too.
+This is why the report always prints the neighbour median next to the
+count, not just a pass/fail flag — a human needs to be able to see this
+happened rather than trust the flag blindly.
+**Triggered by:** direct user instruction.
+**Edited in:** `aviation_entry_effects_build_plan.md` Module 1 acceptance
+criteria, this file. Implementation: `src/ingest/audit_row_counts.py`.
+
+### 2026-08-06 — Module 2, fare floor $20 → $50, with citation
+
+**Before:** "Drop fares below $20..." — presented in the build plan as
+though sourced ("BTS itself warns about them"); it wasn't.
+**After:** "Drop fares below $50..." — DOT's own "Ask a Librarian" FAQ
+(`transportation.libanswers.com/faq/166146`) states BTS's own average-fare
+computation "filters out fares below a certain value (e.g. $50)... this is
+how BTS calculates the average fares." Moderate confidence: official DOT
+source, but phrased as an illustrative example, not a hard regulatory
+number, and no primary technical-methodology PDF with an exact stated
+threshold was found despite searching.
+**Also corrected**: the build plan's "these are frequent-flyer redemptions
+and data errors" framing conflicts with BTS Accounting and Reporting
+Directive No. 336, which treats $0 frequent-flyer-redemption fares as
+legitimate revenue passengers, not errors — kept the floor (a real
+measurement-quality screen is still appropriate) but dropped the "data
+errors" characterization since it isn't accurate.
+**Why:** triggered by an audit of every unsourced assumption in the
+pipeline (see below), itself triggered by catching a fabricated
+`accepted_values` list in the previous round. The $20/$99.5th-percentile
+rule was presented with the same false confidence as that list — "BTS
+itself warns about them" — without ever having been checked.
+**Not changed**: the 99.5th percentile ceiling. No BTS-specific guidance
+found either way; it remains build-plan judgment (a common outlier-trimming
+convention), documented as such rather than silently left looking sourced.
+**Edited in:** `aviation_entry_effects_build_plan.md` Module 2 cleaning
+rules, `dbt/models/staging/stg_db1b_market.sql`, this file.
+
+### 2026-08-06 — Module 1, corrected: DB1B end date is not a reporting lag
+
+**Before:** PROGRESS.md (2026-08-06, earlier round) described DB1B's probed
+end (2025 Q2) as "a real reporting lag of about a year." This was wrong.
+**After:** BTS discontinued DB1B's quarterly 10%-sample survey effective
+July 2025, replaced by DB1C/OD40 (monthly, 40% sample). 2025 Q2 is not a
+lag that will close as BTS catches up — it is the permanent end of the
+DB1B series as this project has been ingesting it. Confirmed via a primary
+DOT source (`transportation.libanswers.com/faq/420037`), corroborated by
+BTS's own newsroom and industry coverage. See full citation in the build
+plan's "Time window" amendment.
+**Why this matters concretely:** every future run of the historical pull
+will keep finding "latest available quarter: 2025 Q2" forever — that's
+expected, not a bug to chase. Extending the DB1B window past 2025 Q2 needs
+a new DB1C ingestion path (different format, different sampling rate), a
+real scoping decision for later, not something to build reflexively into
+Module 1.
+**Triggered by:** researching the fare-floor citation above surfaced this
+as a side effect (search results referencing DB1C/OD40 repeatedly);
+verified independently since it changes a stated project assumption.
+**Edited in:** `aviation_entry_effects_build_plan.md` "Time window" design
+decision, this file.
+
+### 2026-08-06 — Module 4, added robustness check: interline re-estimation
+
+**Added:** re-estimate including interline itineraries with an allocated
+fare, as a Module 4 robustness check.
+**Why:** measured (see "Single-carrier rule" section below) that the
+single-carrier filter's drop rate is sharply differential — 85.83% raw-row
+retention on routes ever served by a designated LCC vs. 40.72% on routes
+never served by one; 5.69% drop on hub-hub routes vs. 29.71% on
+non-hub/non-hub. Since the never-treated control pool draws disproportionately
+from the worse-retention population, treated and control carry different
+measurement quality before Module 4 runs. Per instruction, the filter
+itself is not changed on this finding — recorded as a README limitation
+and tested via this new robustness check instead of assumed away.
+**Edited in:** `aviation_entry_effects_build_plan.md` Module 4 Step 4, this
+file, `README.md` limitations section.
+
+---
+
+## Module 1 — Data acquisition and landing
+
+**Status: IN_PROGRESS — downloader built and validated on a real sample; full
+historical pull and BigQuery landing blocked pending GCP project creation.**
+
+### Location decision (deviation from implicit assumption)
+
+The build plan was dropped into `/Users/jeelpatel/Downloads/jp-portfolio`,
+which is the user's live Next.js portfolio site, not a blank slate. Per user
+decision, the project instead lives at:
+
+```
+/Users/jeelpatel/My Projects/aviation-entry-effect
+```
+
+as its own git repo, consistent with how the user's other portfolio projects
+(FlySmart, Gold Regime Risk Engine, etc.) are organized under `~/My Projects/`.
+
+### Environment
+
+- Python 3.11.15 via Homebrew (`/opt/homebrew/bin/python3.11`), venv at `.venv/`.
+- `requirements.in` lists top-level deps; `requirements.txt` is the pip-freeze
+  lockfile (37 lines) generated from it.
+- gcloud CLI installed via `brew install --cask gcloud-cli` (v579.0.0). Not yet
+  authenticated — see "GCP blocker" below.
+
+### BTS TranStats download mechanics (reverse-engineered and confirmed live)
+
+BTS does not document a stable public API. Two different mechanisms were found
+and verified against the live site on 2026-08-05:
+
+1. **DB1B (Market, Coupon) and On-Time Performance**: static pre-zipped files
+   at a predictable URL:
+   `https://transtats.bts.gov/PREZIP/<table>_<year>_<period>.zip`
+   - DB1B: `Origin_and_Destination_Survey_DB1B{Market,Coupon}_{year}_{quarter}.zip`
+   - OTP: `On_Time_Reporting_Carrier_On_Time_Performance_1987_present_{year}_{month}.zip`
+   - Confirmed via direct HTTP GET, HTTP 200, valid zip contents.
+
+2. **T-100 Domestic Segment (US Carriers Only)** has no static per-month
+   archive. It's generated on demand by POSTing a field-selection form back to
+   an ASP.NET WebForms page (`DL_SelectFields.aspx`), which streams the zip
+   directly in the response body (not a redirect/link). This requires a fresh
+   GET immediately before each POST to obtain single-use `__VIEWSTATE` /
+   `__EVENTVALIDATION` tokens.
+   - The table is identified by `gnoyr_VQ=FIM&QO_fu146_anzr=Nv4+Pn44vr45`.
+     This code is undocumented; found by testing candidate values against
+     `Table_ID=236` (T-100 Domestic Segment), the ID referenced in a public
+     community download script, then confirmed by inspecting the
+     `Content-Disposition` filename on a live POST response:
+     `T_T100D_SEGMENT_US_CARRIER_ONLY_20260805_153230.zip`.
+   - **Known bug caught and fixed during testing**: an early version filtered
+     form field names with a regex that accidentally excluded pure-alphabetic
+     column names (`PASSENGERS`, `SEATS`, `FREIGHT`, `MAIL`, `DISTANCE`,
+     `CARRIER`, `ORIGIN`, `DEST`, `REGION`, `CLASS` — anything with no
+     underscore). Fixed by using the site's own "select all fields"
+     (`chkAllVars=on`) instead of manually enumerating columns. Verified fix:
+     re-downloaded Jan 2023 and confirmed `SEATS` and `PASSENGERS` present in
+     the returned CSV header (44 columns total).
+
+3. **Census ACS + BEA** (annual, metro-level route characteristics): not yet
+   built. Lower priority — feeds `int_route_characteristics.sql` in Module 2,
+   not required to start Module 3/4. Will need free API keys (Census API key,
+   BEA API key) from the user when this is picked up.
+
+### Code
+
+- `src/common/config.py` — study window, COVID-excluded quarter set,
+  designated-entrant list, metro-area collapsing groups, BTS URL templates.
+- `src/ingest/bts_client.py` — cache-first downloaders for DB1B/OTP/T-100,
+  each validating the response is a real zip (not an HTML error page) before
+  writing to disk, with retry + backoff.
+- `src/ingest/download_all.py` — CLI orchestrator. Probes BTS for the latest
+  actually-published quarter/month (`--end latest`) rather than assuming a
+  fixed date, since DB1B/T-100/OTP release on different lags. Appends every
+  attempt (success or failure) to `data/cache/ingestion_audit.csv`.
+
+### Validation run (2026-08-05)
+
+Ran `python -m src.ingest.download_all --dataset all --start 2015-1 --end 2015-1`
+as a smoke test — one quarter of DB1B Market/Coupon, one month of OTP and
+T-100 Segment. All four downloads succeeded and are logged in
+`data/cache/ingestion_audit.csv`. Measured against the raw files themselves
+(not yet against BTS's own published record counts — see below):
+
+| Dataset | File size | Rows | Columns | Null origin/dest/carrier |
+|---|---|---|---|---|
+| DB1B Market 2015 Q1 | 82,902,185 bytes | 5,582,629 | 42 (+1 trailing blank) | 0 / 0 / 0 |
+| DB1B Coupon 2015 Q1 | 183,229,326 bytes | 8,821,432 | 37 (+1 trailing blank) | 0 / 0 / 0 |
+| OTP 2015-01 | 23,061,477 bytes | 469,968 | 110 (+1 trailing blank) | 0 / 0 / 0 |
+| T-100 Segment 2015-01 | 1,070,513 bytes | 29,825 | 45 | 0 / 0 / **48 (0.16%)** |
+
+Notes:
+- Real BTS CSVs use CamelCase headers (`Origin`, `Dest`, `TkCarrier`,
+  `OpCarrier`, `Reporting_Airline`), not the `SCREAMING_SNAKE_CASE` names
+  guessed while writing the validation script initially — corrected once the
+  real headers were inspected. Every BTS CSV row also ends in a trailing
+  comma, producing one extra blank column; this is a known BTS export quirk,
+  not a corrupted file.
+- **T-100 Segment: 48 of 29,825 rows (0.16%) have a blank `UNIQUE_CARRIER`**
+  while still having a populated `CARRIER` code (e.g. `K8`) and `CLASS = 'L'`.
+  This does **not** meet the Module 1 acceptance criterion "zero rows with
+  null origin, destination, or carrier" as landed. It looks like a genuine
+  BTS source quirk (non-scheduled/other-class service, `CLASS='L'`, that
+  lacks a "unique carrier" master code) rather than a bug in the downloader —
+  DB1B and OTP show zero nulls on the equivalent field in the same quarter.
+  **Not yet fixed.** The fix belongs in Module 2 dbt staging (coalesce
+  `UNIQUE_CARRIER`/`CARRIER`, or filter non-scheduled `CLASS` codes), not in
+  the raw landing layer, per the "keep raw, clean in staging" split the build
+  plan already prescribes. Flagging now so it isn't lost.
+- **Not yet checked**: row counts against BTS's own published record counts
+  (the ±5% acceptance criterion). I have not located BTS's published counts
+  reference yet — this still needs to be done before Module 1 can be marked
+  PASSED, and I will not claim that criterion is met until it's actually
+  compared.
+
+### GCP blocker — needs the user
+
+BigQuery landing (Module 1 tasks 2-3: land to GCS, load to BigQuery raw
+tables with explicit schemas, ingestion audit table, row-count acceptance
+criteria) cannot proceed without a GCP project. Neither `gcloud` nor `bq` was
+installed or authenticated at the start of this session; `gcloud` is now
+installed but there is no project to point it at. Creating a project and
+attaching billing requires an interactive browser flow only the account owner
+can complete — see the report to the user for exact steps.
+
+The BTS downloader itself does not depend on GCP and can keep running
+(fetching to local `data/raw/`, gitignored) while the user handles project
+setup in parallel.
+
+### Deviations from build plan so far
+
+1. **Project location**: build plan assumed the project directory was the
+   target; actual target directory was the user's portfolio site, so the
+   project was relocated to `~/My Projects/aviation-entry-effect` per user
+   decision (see above).
+2. **T-100 gnoyr_VQ code is unverified against any BTS documentation** — it
+   was reverse-engineered from a community-referenced Table_ID and confirmed
+   only by the returned filename and column set. If BTS changes this table's
+   internal ID, `download_t100_segment` will start failing loudly (it raises
+   if the response isn't a zip) rather than silently landing wrong data.
+3. Census ACS + BEA acquisition deferred — not blocking Modules 1-4.
+
+---
+
+## Module 1 continuation (2026-08-06) — hardening + historical pull
+
+### T-100 service class filter — unit-of-analysis decision, locked
+
+**Source, not memory**: T-100 `CLASS` codes are defined in **14 CFR
+291.45(c)(1)**, the FAA/DOT regulation governing Schedule T-100 reporting,
+retrieved via Cornell Legal Information Institute's mirror
+(`law.cornell.edu/cfr/text/14/291.45`) on 2026-08-06. BTS's own
+`Documentation.csv` (shipped inside every T-100 zip) gives field-level
+descriptions but does not enumerate code values — confirmed by inspecting it
+directly before going to the regulatory text.
+
+| Code | Meaning |
+|---|---|
+| F | Scheduled Passenger/Cargo |
+| G | Scheduled All-Cargo |
+| L | Nonscheduled Civilian Passenger/Cargo |
+| P | Nonscheduled Civilian Cargo |
+| N | Nonscheduled Military Passenger/Cargo |
+| R | Nonscheduled Military Cargo |
+
+**Decision**: filter T-100 Segment to `CLASS = 'F'` (scheduled passenger)
+only. G and P are cargo-only and never carry a fare-paying passenger; L is
+charter/nonscheduled and doesn't compete on posted fares the way scheduled
+service does. This is a unit-of-analysis decision, not a null-handling fix —
+it happens to also eliminate the blank-`UNIQUE_CARRIER` rows as a side
+effect, not as the mechanism.
+
+**Measured impact on the 2015 Q1 smoke-test month** (29,825 rows):
+
+| CLASS | Rows | % of total | Blank `UNIQUE_CARRIER` |
+|---|---|---|---|
+| F (kept) | 23,115 | 77.50% | 0 |
+| L | 3,135 | 10.51% | 48 |
+| G | 3,109 | 10.42% | 0 |
+| P | 466 | 1.56% | 0 |
+
+Filtering to F drops 6,710 rows (22.50%) and removes 100% of the blank-carrier
+rows as a byproduct — consistent with L being the source of that quirk, not a
+downloader bug.
+
+**Where this is implemented now vs. later**: `CLASS` is kept (not dropped) in
+the Module 1 column-pruning contract specifically so this filter is possible;
+the actual `WHERE CLASS = 'F'` predicate belongs in a Module 2 dbt staging
+model (`stg_t100_segment.sql`), which does not exist yet — Module 2 has not
+started, per instruction. `T100_SCHEDULED_PASSENGER_CLASS = "F"` is recorded
+now in `src/common/config.py` so the decision is locked and traceable before
+Module 2 begins, not implemented as dbt SQL yet. This decision also needs to
+go in the README identification section (README not yet written — Module 7).
+
+### Column contract — structural fix, not a one-off patch
+
+`src/common/schemas.py` defines `REQUIRED_COLUMNS` per dataset — one list
+used for two purposes at once: (1) hard-fail validation immediately after
+the CSV header is parsed, before any row is processed, and (2) the pruning
+list for the Parquet cache. `tests/test_column_contract.py` (7 tests, all
+passing) includes a direct regression test for the original bug: a header
+with `PASSENGERS`/`SEATS` removed is fed to `validate_columns` and confirmed
+to raise `ColumnContractError` naming both missing columns.
+
+```
+tests/test_column_contract.py::test_full_header_passes[db1b_market] PASSED
+tests/test_column_contract.py::test_full_header_passes[db1b_coupon] PASSED
+tests/test_column_contract.py::test_full_header_passes[otp] PASSED
+tests/test_column_contract.py::test_full_header_passes[t100_segment] PASSED
+tests/test_column_contract.py::test_t100_missing_passengers_and_seats_is_rejected PASSED
+tests/test_column_contract.py::test_db1b_market_missing_fare_column_is_rejected PASSED
+tests/test_column_contract.py::test_unknown_dataset_is_rejected PASSED
+7 passed in 0.02s
+```
+
+**A second real bug caught by this contract while building it**: the first
+version of `to_parquet.py` parsed the CSV header with a naive `.split(",")`,
+which doesn't strip quotes — BTS quotes every header field
+(`"ItinID"` not `ItinID`) — so every column appeared "missing" and the
+contract correctly refused to proceed. Fixed by parsing the header line with
+`csv.reader` instead. Left in this log because it's exactly the kind of
+silent-corruption risk the contract exists to catch, and this time it worked
+as intended on the first real test.
+
+**Design decision made while pruning (not in the build plan, flagged here
+per the "no silent decisions" instruction)**: `ItinID` was dropped from both
+DB1B Market and DB1B Coupon's kept-column lists; `MktID` was kept as the
+join key between the two tables. Reasoning: `MktID` is unique per Market row
+and present in Coupon too (BTS's documented link between the tables);
+`ItinID` spans both directions of a round trip and is not needed for
+anything the build plan actually does downstream (route/quarter/carrier
+aggregation, single-carrier-itinerary detection via `TkCarrierChange`/
+`OpCarrierChange`, which are already boolean flags on the Market row and
+don't require a Coupon join at all). This mattered for size: `ItinID` and
+`MktID` are both high-cardinality 64-bit IDs that don't compress well: with
+both included, pruned DB1B Market parquet was *larger* than the original
+zip (100.5%); dropping `ItinID` alone brought Market to 77.3% and Coupon to
+51.6% of original zip size.
+
+**2026-08-06 — reconsidered, and re-measured properly.** The tradeoff is
+real and worth stating plainly: without `ItinID`, connecting itineraries
+that share a round trip (or any multi-market ticket) cannot be reconstructed
+across their constituent Market rows — `MktID` identifies one directional
+market, not the ticket it belongs to. That forecloses analyzing "incumbent
+reroutes traffic through connections instead of cutting fares" as a
+competitive response to entry, which is a real, plausible response an
+incumbent could make without touching headline fares at all.
+
+Measured the actual marginal cost properly (apples-to-apples: same
+production-schema typing for every other column, on the already-cached 2015
+Q1 zips, no new download) instead of assuming. Also did what was asked and
+tried dictionary encoding (`category` dtype) instead of assuming a
+high-cardinality ID wouldn't compress — it's worse, not better, and by a
+lot: `category` re-encodes the ID as a dictionary of the *original string
+values* plus a code array, and at 58.7% (Market) / 37.1% (Coupon) unique
+values, the dictionary itself is nearly as large as just storing the raw
+values. `Int64` wins outright.
+
+| | without ItinID | with ItinID (Int64) | marginal |
+|---|---|---|---|
+| DB1B Market (2015 Q1) | 64.09 MB | 83.32 MB | +19.23 MB (+30.0%) |
+| DB1B Coupon (2015 Q1) | 94.50 MB | 140.34 MB | +45.83 MB (+48.5%) |
+| **Scaled to 42 DB1B quarters** | **6.66 GB** | **9.39 GB** | **+2.73 GB** |
+
+Baseline parquet total (all four datasets, no ItinID) was already measured
+at ~7.26 GB against the 10 GB BigQuery cap — ~2.74 GB of headroom. Adding
+`ItinID` back costs ~2.73 GB, which would leave the project **~0.01 GB of
+spare headroom**, nowhere near the "at least 1.5 GB spare" bar set for
+keeping it. **Decision: drop it, per the pre-agreed rule, on this number.**
+Not a re-litigation of the earlier call — a proper measurement that happens
+to confirm it. If reconstructing connecting itineraries as a competitive
+response becomes important later, the fallback is cheap: `ItinID` is still
+in every cached raw zip (nothing was deleted from `data/raw/*/`), so it can
+be added back into `REQUIRED_COLUMNS` and every quarter re-converted from
+the local zip to Parquet with zero new network requests — the cost of that
+option was never actually "closed off," only deferred.
+
+### Parquet dtype fix (found while measuring the above)
+
+First pass wrote every column as string dtype, which defeated the point of
+pruning — DB1B Market's pruned Parquet came out *larger* than the source
+zip (100.5%). Fixed by typing columns three ways instead of one:
+`INTEGER_COLUMNS` → nullable `Int64` (IDs, counts, flags), `FLOAT_COLUMNS` →
+`float32` (fares, distances), everything else → pandas `category` dtype
+(airport/carrier/class codes — repeated low-cardinality values, which is
+where Parquet's dictionary encoding actually pays off). Measured result on
+the 2015 Q1/Jan-2015 sample:
+
+| Dataset | Zip size | Parquet size | % of zip |
+|---|---|---|---|
+| DB1B Market | 82.9 MB | 64.1 MB | 77.3% |
+| DB1B Coupon | 183.2 MB | 94.5 MB | 51.6% |
+| OTP | 23.1 MB | 4.0 MB | 17.5% |
+| T-100 Segment | 1.1 MB | 0.4 MB | 32.7% |
+
+### Rate limiting
+
+`REQUEST_DELAY_SECONDS = 3` in `download_all.py`, applied after every
+period (success or failure) on top of whatever the download itself takes.
+`USER_AGENT` already carries a descriptive string + contact email
+(`pjeel5410@gmail.com`). Retry backoff on individual requests unchanged
+(3 attempts, linear backoff).
+
+**Honest timing note, not the 30-90 minute estimate**: measured download
+times in the smoke test were far larger than request-spacing alone would
+suggest — DB1B Coupon Q1 2015 took ~2m49s to download, DB1B Market ~1m41s.
+At that rate, 42 DB1B quarters × ~4.5 min ≈ 3.2 hours just for DB1B
+transfer time, before OTP/T-100's ~137 months add more. **Realistic total
+wall-clock for the full historical pull is several hours, not 30-90
+minutes** — the dominant cost is BTS's own transfer speed for large files,
+not anything under this project's control, and this run is deliberately
+not optimized to fight that. Flagging this now rather than let a 6x-off
+estimate stand uncorrected.
+
+### Disk-footprint precheck
+
+`estimate_and_check_disk()` uses the measured 2015 Q1/Jan-2015 byte counts
+above (×1.3 safety margin for later years running higher volume) and
+requires free space ≥ 2x the estimate before starting. Actual run on
+2026-08-06:
+
+```
+[disk-check] estimated footprint ~28.27 GB
+  (zips ~14.48 GB + parquet ~7.26 GB, x1.3 margin)
+  | free space 344.47 GB
+```
+
+Local disk headroom is trivially fine (344 GB free vs. a 28 GB estimate).
+The tighter constraint is the **parquet total (~7.26 GB) against BigQuery's
+10 GB free-tier storage cap** — passes with roughly 2.7 GB of margin, but
+that margin will shrink as more quarters/months become available over time
+(the pull covers through the *latest available* period each run, not a
+fixed end date), and BigQuery's own on-load storage size may differ from
+this Parquet-on-disk proxy in either direction. Worth re-checking once
+actual BigQuery load happens (blocked on GCP setup regardless).
+
+### Near-miss: two copies of the pull ran concurrently for ~30 seconds
+
+While launching the background pull, an earlier attempt using raw
+`nohup ... & disown` (before switching to the Bash tool's proper
+`run_in_background`) was believed killed but had actually survived and kept
+running. A second, correctly-tracked instance was then started, and both
+wrote to the same `data/cache/historical_pull.log` and the same
+`data/raw/` destination paths for a short window before the duplicate was
+found (`pgrep -fl` showing two real Python processes) and killed
+(`kill -9`). **Checked for actual damage**: the DB1B Market 2015 Q2 zip that
+both processes touched validated cleanly (`zipfile.testzip()` → no bad
+file) and its Parquet re-read with the correct row count (6,594,239),
+matching both audit log entries. No corruption occurred, but this was
+timing luck (writes happened to serialize rather than truly overlap), not a
+property the code guarantees — `_write_and_validate_zip`'s
+write-to-`.partial`-then-rename is not safe against two processes racing on
+the same destination path. **Not fixed** (e.g. with a lockfile) because the
+actual fix is procedural: only ever launch one instance via the tracked
+background mechanism, which is what's running now. Logged here rather than
+silently reporting a clean run. The audit CSV has a handful of duplicate
+rows from this window (same dataset/year/period logged twice, once
+`cached=False` once `cached=True`) — harmless for row-count analysis
+(dedupe on dataset/year/period, keep either) but not cleaned up.
+
+**Also fixed while here**: `append_audit()` used to silently misalign
+columns if the audit CSV's on-disk header ever stopped matching the
+in-code `AUDIT_FIELDS` list (this actually happened once, when the field
+set changed from `bytes/row_count` to the current
+`zip_bytes/zip_cached/parquet_bytes/...` — old rows and new rows ended up
+with different column meanings in the same file). Now raises loudly instead
+of appending mismatched rows; the stale file from that incident was moved
+to `data/cache/ingestion_audit_smoketest_2026-08-05.csv.bak` rather than
+deleted.
+
+### Historical pull — status at time of writing
+
+Launched 2026-08-06 ~10:01 via the Bash tool's tracked background
+execution: `python -m src.ingest.download_all --dataset all --start 2015-1
+--end latest`. Probed range: DB1B latest available quarter **2025 Q2**
+(real reporting lag of about a year — DB1B is a quarterly survey with slow
+processing), OTP/T-100 latest available month **2026-05** (much shorter
+lag, consistent with monthly operational reporting). That's **42 DB1B
+quarters** and **137 monthly periods** per dataset.
+
+This is a genuinely multi-hour run (see timing note above). Not complete as
+of this report — see the chat message for current progress and what's
+being reported now vs. later.
+
+---
+
+## Module 1 continuation, round 2 (2026-08-06) — concurrency guarantees + resume proof
+
+### PID lock file (`src/common/lockfile.py`)
+
+Turns "only launch through the tracked mechanism" from a procedure into
+something the code refuses to violate. `acquire(lock_path)` writes the
+caller's PID; if a lock already exists, `os.kill(pid, 0)` decides alive vs.
+dead — alive raises `LockHeldError` naming the running PID, dead (or
+unparsable) is treated as stale and cleared automatically. Wired into
+`download_all.main()`: acquired before any work starts, released in a
+`finally` block. 4 tests in `tests/test_lockfile.py`, all passing, including
+the two cases specifically asked for:
+- **stale lock**: spawns a real subprocess, waits for it to exit, writes
+  its now-dead PID into a lock file, confirms `acquire()` clears it and
+  succeeds — not a guessed unused PID number, an actually-dead one.
+- **live lock**: acquires under the test's own (genuinely alive) PID,
+  confirms a second `acquire()` raises `LockHeldError` naming that PID.
+
+**Verified against the real running process, not just the unit tests**:
+while the resumed pull (PID 23041) was running, launched a second real CLI
+invocation (`python -m src.ingest.download_all --dataset t100_segment
+--start 2015-1 --end 2015-1`) and confirmed it exited immediately with
+`Another instance is already running (PID 23041, ...)` and exit code 1.
+
+### Atomic writes (`src/common/atomic.py`)
+
+`atomic_write_bytes`: write to `<final>.tmp`, `flush()` + `os.fsync()`,
+return the tmp path for validation before the caller renames it in
+(`os.rename` — atomic on POSIX, same filesystem). Applied to:
+- Zip downloads (`bts_client._write_and_validate_zip`) — validates the zip
+  opens cleanly *before* the rename that makes it visible at the final path.
+- Parquet writes (`to_parquet.convert_to_parquet`) — pandas writes the tmp
+  file, `fsync_file()` syncs it, then atomic rename.
+- The ingestion audit CSV (`download_all.append_audit`) — full rewrite +
+  fsync + rename per call rather than an in-place append (see below for why
+  this needed to be an upsert, not just an atomic append).
+
+3 tests in `tests/test_atomic.py`, all passing, including one that leaves a
+stale `.tmp` file on disk (simulating a prior crash) and confirms a fresh
+write isn't corrupted by it.
+
+### Two more real bugs found while actually proving the resume path
+
+Went to go test "kill mid-file, restart, confirm three things" and found
+two gaps neither the lock file nor the atomic-write change actually covered
+on their own:
+
+**1. The cache-hit check never validated the file it was trusting.**
+`download_db1b`/`download_otp`/`download_t100_segment` only checked
+`exists() and size > 0` before returning `cached=True` — never that the
+file was actually a readable zip. Proved this is a real gap, not
+theoretical: manually wrote 34 bytes of garbage to the expected path for
+(not-yet-downloaded) DB1B Market 2021 Q4 and called `download_db1b` — it
+returned `cached=True` and happily handed back the garbage file. Fixed with
+`_is_valid_cached_zip()` (opens the zip's central directory — cheap, no
+decompression) used at all three cache-check sites, and the same pattern
+for the Parquet cache check in `to_parquet.py` (a corrupt cached Parquet
+file was previously a hard crash, and would have hard-crashed identically
+on every future run since nothing regenerated it; now it falls through and
+regenerates from the separately-cached zip instead).
+**Why this matters even though the actual kill test never produced a
+corrupt file** (see next section): the atomic-write path itself is now
+provably safe against this, but the check itself was blind to corruption
+from *any* source — a manual copy, an old pre-fsync file, disk-full during
+a write under the previous session's code. 4 new tests in
+`tests/test_bts_client.py`, including the exact garbage-bytes scenario that
+found the bug.
+
+**2. Resuming would have double-counted the audit log, not just the
+interrupted file.** `run_db1b`/`run_otp`/`run_t100` always walk the *entire*
+requested date range, including periods a previous run already completed —
+that's how cache-first resume works at all. But `_process_one` called
+`append_audit()` unconditionally for every period it touched, cache hit or
+not. Resuming was about to re-log a fresh row for all 17+ already-completed
+quarters on top of their original rows, every single restart.
+`append_audit` now **upserts** on `(dataset, year, period)` — removes any
+existing row for that key before writing the new one — so the log stays at
+one row per period no matter how many times the run is interrupted and
+resumed. This also self-heals the duplicate rows already sitting in the
+audit log from the earlier concurrency near-miss (2015 Q1/Q2 logged twice
+each) the first time those periods get touched again. 2 new tests in
+`tests/test_audit_upsert.py`: repeated logging of the same period doesn't
+duplicate, and an `error`-then-`ok` sequence for the same period replaces
+rather than appends.
+
+### Resume test: what actually happened
+
+Killed the running pull (`kill -9`, PID 21619) mid-run, right after DB1B
+Market 2021 Q3 completed (last audit row: `2021,3,ok` at 10:33:24), with
+2021 Q4 not yet started or partially in flight. Checked immediately for a
+stray `.partial`/`.tmp` file anywhere under `data/raw/` — **none existed**.
+2021 Q4's final path didn't exist at all.
+
+This is expected given the architecture, not a coincidence: `_get_with_retries`
+receives the *entire* HTTP response into memory (`requests.get(...).content`)
+before any disk write starts, and the disk write itself is
+write-tmp/fsync/rename. So a `kill -9` at an arbitrary moment either lands
+before any bytes have touched disk (nothing left behind — what happened
+here) or, in the much narrower window during the write itself, leaves an
+orphaned `.tmp` file that the cache check never looks at (it only checks
+the final path). There is effectively no window in this design where a
+genuinely truncated file can end up *at the final path* — which is exactly
+why bug #1 above (an unvalidated cache-hit) had to be proven with a
+deliberately-planted garbage file rather than the kill itself; the kill
+alone couldn't produce that scenario to test it.
+
+Relaunched with the fully hardened code (`python -m src.ingest.download_all
+--dataset all --start 2015-1 --end latest`). Confirmed all three things
+asked for:
+
+1. **Completed files skipped, not re-fetched**: `2015-01` through `2021-03`
+   all logged `cached=True` on the resumed run (visible in
+   `historical_pull.log`), each one now passing through the new zip-validity
+   check rather than a bare existence check.
+2. **The interrupted period re-fetched cleanly**: 2021 Q4 had no file to
+   resume *from* (per the architecture note above) — it was fetched fresh,
+   same as any other not-yet-downloaded period, and succeeded.
+3. **No audit double-count**: verified via the upsert logic and its tests
+   above; the resumed run's re-processing of 17 already-cached quarters
+   produced zero new rows for them.
+
+---
+
+## Module 1, round 3 (2026-08-06) — row-count gap check, peak memory, cache protection
+
+### Row-count anomaly check
+
+`src/ingest/audit_row_counts.py` (see amendment log entry above for the
+acceptance-criterion addition). Flags any period below 60%/above 160% of
+the median of its 4 nearest neighbours (2 preceding, 2 following,
+chronologically). 6 tests in `tests/test_audit_row_counts.py`, including
+one that documents a real limitation rather than hiding it: a genuine
+outlier is itself one of its neighbour's "4 nearest," so it can drag that
+neighbour's local median enough to flag an otherwise-normal period too —
+which is why the report always prints the neighbour median next to the
+count.
+
+**Run against current data** (db1b_market complete at 42/42 quarters;
+db1b_coupon/otp/t100_segment still landing — see historical pull status
+below, this is a partial-data snapshot, will be re-run at completion):
+
+```
+db1b_market: 40 periods on file, 1 flagged — 2020 Q2: 1,140,423 rows vs
+  neighbour median 4,237,032 (27%, low). The COVID lockdown quarter. This
+  is the mechanism working correctly, not a data defect.
+db1b_coupon, otp: 0-1 periods on file yet (pull hasn't reached this phase).
+t100_segment: 1 period on file, no anomalies.
+```
+
+### Peak memory measurement
+
+Measured directly (subprocess isolation, `resource.getrusage(...).ru_maxrss`
+on macOS = bytes), not estimated:
+
+| Stage | Peak RSS | % of total RAM (17.18 GB) | % of RAM free at measurement time (3.61 GB) |
+|---|---|---|---|
+| Download only (`download_db1b`, DB1B Coupon 2015 Q2) | 0.52 GB | 3.0% | 14.4% |
+| Download + Parquet conversion (2015 Q3, full `_process_one` pipeline) | 2.24 GB | 13.1% | 62.2% |
+
+**The premise needed correcting, not just answering**: the download step
+itself is small and not the real risk — `requests.get(...).content`
+buffering the full response, the thing this was asked about, peaks at
+~0.5 GB. The actual memory cost is the **Parquet conversion step**
+(`pandas.read_csv` with `dtype=str` before casting, on ~10M rows), which
+is ~4x larger. Against total physical RAM (17 GB) this is comfortably under
+the 25%-of-available threshold either way. Against RAM that was actually
+free on this machine at measurement time (3.61 GB — a lot was in use by
+other processes), the Parquet-conversion peak is **62%, well over the 25%
+threshold**, and this was measured on a mid-sized 2015 quarter — busier
+quarters (2019-2023 volumes are higher than 2015) will be larger.
+**Proposed fallback, not yet implemented** (this was "measure and propose,"
+not "measure and rebuild mid-pull" — didn't want to risk destabilizing the
+running historical pull by refactoring shared conversion code under time
+pressure): replace `pandas.read_csv(dtype=str)` with `pyarrow.csv.open_csv`
++ a streaming `pyarrow.parquet.ParquetWriter` that processes in batches
+instead of materializing the whole file as a pandas DataFrame with
+per-cell Python string object overhead. Peak memory would scale with batch
+size, not file size. Flagging for a decision on when to do this rather
+than doing it now.
+
+**Update, 2026-08-06, later same day: the guard (not the fix) is now in
+place.** `src/ingest/to_parquet.py::_wait_for_memory_headroom()`, called
+immediately before the memory-heavy `pandas.read_csv` step (checking right
+before, not earlier, since waiting doesn't consume the memory being waited
+for). Requires `psutil.virtual_memory().available >= 1.5 × 2.24 GB`
+(`MEASURED_PEAK_BYTES`, the number measured above) before proceeding;
+otherwise waits 30s and rechecks, logging every wait, up to 10 attempts
+(5 minutes total) before giving up and proceeding anyway with a loud
+warning rather than hanging forever. 3 tests in `tests/test_memory_guard.py`
+(sufficient headroom proceeds with no wait; insufficient-then-sufficient
+waits exactly once; permanently insufficient hits the bounded give-up and
+still returns rather than hanging). No wait events logged yet in the
+actual historical pull — headroom has stayed sufficient so far; this is a
+guard against the a-few-months-from-now, busier-quarter, 2AM scenario, not
+a response to an observed failure. The streaming `pyarrow.csv` refactor
+above is still the real fix and is still not done.
+
+### Raw cache protection
+
+Added a "do not delete" section to `README.md` (new file — this project
+didn't have one yet) covering both `data/raw/` and `data/cache/`, why each
+matters (the `ItinID` reversal specifically depends on the raw zips still
+existing), and the exact reversal procedure (edit `schemas.py`, delete only
+the derived Parquet cache, re-run the downloader — zero new network
+requests since every zip is already cached, ~10-20 min instead of hours).
+**Confirmed by inspection**: no Makefile, no `clean.sh`, no cron job exists
+in this repo; `.gitignore` only controls `git add` and cannot delete files
+regardless. The only code that writes to `data/raw/` or `data/cache/` is
+`src/ingest/*`, and every write there is cache-first or additive, never
+destructive.
+
+---
+
+## Module 2 — dbt modeling layer (staging only)
+
+**Status: staging models built and tested against DuckDB, reading the real
+Parquet cache directly. BigQuery target stubbed, not wired up (GCP still
+not provisioned). Intermediate/mart layers explicitly not started, per
+instruction.**
+
+### Setup
+
+- `dbt-core` 1.12.0, `dbt-duckdb` 1.10.1, `dbt_utils` 1.4.1 installed in the
+  same venv (`requirements.txt` regenerated).
+- `dbt/profiles.yml`: `duckdb_dev` target reads `data/raw/*_parquet/` directly
+  off disk (no load step in dev); `bigquery` target stubbed with a
+  placeholder project ID, not deleted or rewritten, matching instruction.
+- `dbt build`/`dbt docs` must be run from the `dbt/` directory
+  (`DBT_PROFILES_DIR=. dbt build --target duckdb_dev`) — DuckDB resolves
+  `read_parquet()` paths relative to the invoking process's cwd, and
+  `raw_data_dir` var is set relative to that (`../data/raw`).
+
+### Engine-specific constructs (the actual list, not empty, both entries resolved)
+
+1. **`percentile_cont(column, fraction)` macro** (`dbt/macros/percentile_cont.sql`).
+   Tested directly against DuckDB before assuming anything: DuckDB has no
+   `PERCENTILE_CONT` at all (`Catalog Error: ... Did you mean "pi"?`). Its
+   ordered-set aggregate is `quantile_cont(x, p)`, same semantics, different
+   name. **BigQuery equivalent**: `PERCENTILE_CONT(x, p) OVER (...)` — the
+   ANSI name, used as-is in the macro's bigquery branch.
+2. **`raw_source(dataset)` macro + `sources.yml` `external_location` meta**
+   (`dbt/macros/raw_source.sql`, `dbt/models/staging/sources.yml`). Not a
+   SQL dialect difference — a different physical source (files vs. a
+   loaded table). DuckDB branch resolves to `{{ source('raw_bts', dataset) }}`,
+   backed by `read_parquet()` via dbt-duckdb's `external_location` source
+   meta key. **BigQuery equivalent**: once Module 1's GCS/BigQuery load
+   happens, this branch references the loaded table directly
+   (`` `{{ target.project }}.{{ var('bq_raw_dataset') }}.<dataset>` ``) —
+   already written, just unused until that target is real. A BigQuery-target
+   `sources.yml` (schema-only, no `external_location`) is a noted follow-up
+   for the actual cutover.
+
+Everything else uses ANSI-standard SQL or `dbt_utils` cross-database macros
+(`dbt_utils.unique_combination_of_columns` for every composite key check) —
+in particular, `is_covid_quarter()` (plain OR-chain over literal year/quarter
+equality) and the metro-collapse join (a plain `LEFT JOIN` against a seed
+table, not a `CASE WHEN`) are both deliberately engine-neutral and are not on
+this list because they don't need to be.
+
+### CPI sourcing (real data, not fabricated — this project's standard)
+
+`dbt/seeds/seed_cpi_quarterly.csv`: FRED series `CPIAUCNS` (CPI-U, not
+seasonally adjusted, monthly, 1913-present), fetched via FRED's keyless CSV
+endpoint (`fred.stlouisfed.org/graph/fredgraph.csv?id=CPIAUCNS`), filtered
+to 2015-01 onward, averaged to quarterly, deflator computed relative to
+**2015 Q1 = 100%** (the study window's own start — not specified by the
+build plan beyond "a fixed base quarter," so this is a documented choice,
+not a build-plan requirement). 46 quarterly rows, 2015 Q1 through 2026 Q2.
+
+### Metro collapse seed
+
+`dbt/seeds/seed_metro_collapse.csv`: 23 airport→metro rows, generated
+programmatically from `src/common/config.py`'s `METRO_GROUPS` (single
+source of truth — not hand-retyped, so it can't drift from Module 1's
+collapsing rule). Joined via plain `LEFT JOIN` + `COALESCE` to the airport's
+own code for anything not in a defined metro group.
+
+### Staging models built
+
+`stg_db1b_market`, `stg_db1b_coupon`, `stg_t100_segment`, `stg_otp`. Every
+cleaning rule from the build plan is its own commented CTE — see the model
+files themselves (`dbt/models/staging/*.sql`) for the exact chain and
+reasoning per step. `stg_acs_metro` **not built** — see blocker below.
+
+**Rows in / rows out / percent dropped** (updated 2026-08-06 ~20:50 after
+the fare-floor amendment to $50, via `dbt/funnel_report.py` — see that
+file's docstring for why this is a companion script and not SQL duplicated
+inside the models. **This is a partial-data snapshot**: `db1b_market` is
+complete for the full study window (42/42 quarters); `db1b_coupon` is
+still landing in the background (row count grows between runs); `otp` and
+`t100_segment` have essentially just their original smoke-test period
+each. Re-run `funnel_report.py` once the pull completes for final numbers):
+
+| Model | Rule | Rows in | Rows out | Dropped |
+|---|---|---|---|---|
+| stg_db1b_market | raw → single-carrier restriction | 272,289,762 | 217,501,395 | 54,788,367 (20.12%) |
+| stg_db1b_market | → fare bounds ($50 floor, p99.5 ceiling) | 217,501,395 | 201,096,733 | 16,404,662 (7.54%) |
+| stg_db1b_market | **total** | 272,289,762 | 201,096,733 | 71,193,029 (26.15%) |
+| stg_t100_segment | CLASS='F' filter | 29,825 | 23,115 | 6,710 (22.50%) — matches the smoke-test measurement exactly |
+| stg_db1b_coupon | (no row-dropping rule) | 353,110,002 | 353,110,002 | 0 |
+| stg_otp | (no row-dropping rule) | 469,968 | 469,968 | 0 |
+
+(The fare-bounds drop rose from 5.41% to 7.54% after the $20→$50 amendment,
+as expected — a higher floor removes more rows. Total drop for
+`stg_db1b_market` rose from 24.45% to 26.15%.)
+
+### `stg_acs_metro` — blocked, not built, not faked
+
+Attempted a scoped Census ACS acquisition (metro population + median
+household income, keyless) to unblock this specifically, since Module 1
+had deferred it. The Census API now requires a registration key even for
+the most basic request — confirmed directly (`curl -v` shows
+`X-DataWebAPI-KeyError: 1`, redirect to `missing_key.html`), not assumed.
+My earlier note in PROGRESS.md that basic keyless access "often works" was
+wrong / out of date. BEA (GDP) was already known to need a key. Both need
+the user to get free API keys before this model can be built for real. Not
+faked with placeholder data.
+
+**Update, 2026-08-06, later same day**: user is registering for a Census
+API key and will provide it. **No further Census (or BEA) pull attempts
+made or planned until it's actually in hand.** `.env.example` updated with
+`CENSUS_API_KEY` / `BEA_API_KEY` placeholders and an explicit comment:
+read via `os.environ` only, never hardcoded, never committed. When the key
+arrives, it goes in a local `.env` (already gitignored) and the eventual
+`stg_acs_metro`-supporting fetch script reads it from there — not written
+into any file that gets committed.
+
+### Test results: `dbt build --target duckdb_dev` — 37/39 passing, 2 real findings
+
+35 generic tests (`unique`, `not_null`, `accepted_values`,
+`dbt_utils.unique_combination_of_columns`) + 4 custom tests, all defined in
+`dbt/models/staging/schema.yml` and `dbt/tests/*.sql`. Final state:
+
+**A mistake caught and fixed, logged here rather than quietly corrected**:
+the first version of `accepted_values` on `tk_carrier` was supposed to be
+"derived from the actual data" but wasn't — only the count (90) and first
+10 codes had actually been printed before that list was written; the rest
+was filled in from general knowledge of plausible IATA carrier codes. It
+was the same size (90) but the wrong list, and the test correctly failed
+(25 rows) against real data. Fixed by actually querying and using
+`select distinct tk_carrier from stg_db1b_market` (verified reproducible
+by running it twice). This is exactly the kind of fabrication this
+project has been guarding against everywhere else, and it happened here
+anyway under time pressure — worth being honest about rather than quietly
+patching.
+
+**A schema gap found and fixed via the tests themselves**, not asserted
+away: the T-100 composite-uniqueness test (`year, month, origin, dest,
+unique_carrier, aircraft_type`) failed with 58 duplicate groups on the
+first run. Traced to `AIRCRAFT_CONFIG` having been pruned from the column
+contract in Module 1 — added it back (`src/common/schemas.py`,
+`stg_t100_segment.sql`), re-ran: down to 11 duplicates. Traced *those* to
+`REGION` (carrier operation region, e.g. domestic vs. Atlantic) also having
+been pruned — added that back too. Re-ran: 0 duplicates. Both confirmed
+against the raw zip directly before being added (e.g. the EWR-ORD/UA/626
+duplicate pair has `REGION='A'` vs `REGION='D'`), not assumed. The T-100
+Parquet cache was regenerated from the (already-cached, no new download)
+zip for the one period landed so far; the historical pull itself uses the
+updated schema automatically once it reaches the T-100 phase.
+
+**Two tests find real, explainable data properties, not bugs** — force-passing
+them would be exactly the "fit the rule to the check" / p-hacking this
+project has explicitly committed not to do. **Update, 2026-08-06, later
+same day**: per instruction, both converted to `severity: warn` (with the
+reasoning below inline in the SQL, `{{ config(severity='warn') }}`) instead
+of left permanently red — `dbt build` now exits 0. The reasoning: a
+findings-forever-red suite trains everyone to stop reading the number, and
+a real regression six weeks from now arriving as "36 instead of 37" would
+go unnoticed next to a build that's "failed" every day for weeks anyway.
+The findings themselves are unchanged and stay in this file:
+
+1. `assert_t100_passengers_not_exceed_seats` (warn): 2 rows (of 23,115),
+   both off by exactly 1 passenger (7 vs 6 seats; 163 vs 162 seats), both
+   tiny routes/carriers. Looks like a minor BTS source-data quirk, not a
+   pipeline defect.
+2. `assert_fare_distribution_stable` (warn): **4 quarters** flagged as of
+   the $50 fare-floor amendment (was 3 at the original $20 floor) —
+   **2020 Q1, Q2, Q3** (the COVID crash; 2020 Q2 mean fare $177 vs.
+   trailing mean $229) and **2022 Q2** (the COVID-recovery fare surge,
+   mean fare $228 vs. trailing mean $184). All four are real,
+   well-documented macro events, not data defects — and the row-count
+   anomaly check above independently flagged 2020 Q2 too, from a
+   completely different signal.
+
+### `dbt docs generate` — lineage graph, fixed to be actually complete
+
+First pass technically satisfied "generate docs" but not "complete lineage
+graph": the original `raw_source()` macro called `read_parquet()` directly,
+which is invisible to dbt's dependency graph — 3 of 4 models showed
+`depends_on: []` in the manifest despite clearly reading real upstream
+data. Fixed by defining `sources.yml` with dbt-duckdb's `external_location`
+meta key (backs a proper `source()` node with `read_parquet()` under the
+hood) and switching the macro's DuckDB branch to `{{ source('raw_bts',
+dataset) }}`. Verified in the regenerated manifest: all 4 models now show
+correct `depends_on` (3 sources-only, `stg_db1b_market` also showing both
+seeds).
+
+### Historical pull — status at time of writing (17:35)
+
+Still running (single process, PID-locked). DB1B Market complete (42/42).
+DB1B Coupon at 18/42. OTP and T-100 Segment phases not yet reached. Zero
+failures in the audit log so far.
+
+### Update, 2026-08-06 ~20:58 — two transient failures, confirmed not a real gap
+
+DB1B Coupon 2024 Q1 and 2024 Q2 logged `status=error` ("not available",
+i.e. a 404) mid-pull. Checked directly (`curl -sI`) immediately after
+noticing: **both URLs return HTTP 200 with real content right now**
+(223 MB and 258 MB respectively) — confirmed transient (a brief BTS-side
+issue during that specific request window), not a genuine gap in DB1B
+publication. Relevant to the Module 3/4 cohort-arithmetic assumption of
+"no undocumented gaps in DB1B" (2026-08-06, earlier round): this is a
+transient serving hiccup, not evidence against that assumption, but it's
+also a reminder the assumption was never exhaustively verified.
+**Why the retry logic didn't catch this itself**: `_get_with_retries`
+treats a 404 as "does not exist" and returns immediately without
+retrying — only network-level exceptions trigger the retry/backoff loop.
+A transient 404 (server temporarily not serving a file that exists) looks
+identical to a genuinely missing file from inside that function. **Not
+fixed in code this round** (would mean retrying on 404 too, which risks
+masking a real permanently-missing file behind retries instead of failing
+fast) — flagging the tradeoff rather than picking one under time pressure.
+**Action needed**: once the main pull finishes this run, a small
+supplemental fetch for just these two periods
+(`download_db1b("Coupon", 2024, 1, ...)` / `(..., 2024, 2, ...)`, or
+re-running the full `all` pull once more — cache-first means everything
+else is skipped instantly) will backfill them.
+
+---
+
+## Module 1 — historical pull complete (2026-08-07)
+
+**353 of 358 periods landed on the first full pass. 5 failures, all
+individually investigated (not just re-tried blindly) — 4 confirmed
+transient, 1 confirmed a genuine not-yet-published period, 0 real bugs.**
+
+Final per-dataset counts: DB1B Market 42/42 zips, DB1B Coupon 40/42 (2
+pending backfill below), OTP 135/137, T-100 Segment 136/137. Total raw+parquet
+on disk: **22 GB** (raw zips + pruned Parquet cache combined); Parquet
+cache alone: **7.23 GB** (db1b_market 2.8 GB, db1b_coupon 3.8 GB, otp 0.58
+GB, t100_segment 0.05 GB) — consistent with the pre-pull estimate (~7.26
+GB) and still comfortably under the 10 GB BigQuery budget.
+
+**The 5 failures:**
+
+1-2. **DB1B Coupon 2024 Q1, Q2** — confirmed transient (see entry above),
+   re-fetch in progress (below).
+3. **OTP 2016-02** — same pattern, confirmed transient: `curl -sI` returns
+   HTTP 200 with real content (21.6 MB) right now. Re-fetch in progress.
+4. **OTP 2020-03** — same: HTTP 200, 30.4 MB, confirmed transient. Re-fetch
+   in progress.
+5. **T-100 Segment 2026-05** — **not a bug.** Investigated by replaying the
+   exact POST request and reading the response body rather than assuming:
+   BTS's own page states outright, **"No data available for May 2026."**
+   The end-month probe for T-100/OTP uses OTP's latest available month as
+   a proxy for T-100's (`download_all.py` comment: "T100 lag tracks OTP
+   closely") — that proxy was one month optimistic here. April 2026 is
+   T-100's actual latest published month, not May. Not re-attempted; there
+   is nothing to fetch.
+
+**4 confirmed-transient failures out of 358 requests (~1.1%) over this
+pull is a real, measured characteristic of hitting BTS's servers
+continuously for ~24 hours, not a one-off.** Worth carrying forward as
+context if a future pull sees a similar rate — it's expected, not
+alarming, as long as each failure gets checked individually rather than
+assumed away or blindly retried.
+
+**Backfill**: launched a second full-window run (`--dataset all --start
+2015-1 --end latest`) after the PID lock cleared from the first run
+finishing. Cache-first means the 353 already-successful periods are
+re-validated (fast, local, no network) and only the 4 confirmed-transient
+periods actually re-download.
+
+**Backfill result (2026-08-07)**: 357 of 358 ok. All 4 transient failures
+resolved cleanly. The 1 remaining is T-100 2026-05, correctly not
+re-attempted (see above — genuinely not published). Final per-dataset
+zip counts: DB1B Market 42/42, DB1B Coupon 42/42, OTP 137/137, T-100
+Segment 136/137. **Module 1 data acquisition is complete** modulo that one
+genuinely-unpublished period.
+
+**Row-count anomaly check, re-run on the complete data**: 3 flags total
+across 315 landed periods (42+42+137+136), and all three are the same
+known, expected signal — 2020 Q2 (db1b_market, 27% of neighbour median),
+2020 Q2 (db1b_coupon, 28%), and May 2020 (otp, 54%). T-100 has zero
+anomalies. No unexplained flags anywhere.
+
+### Bug found and fixed: stale in-process schema produced 135 T-100 Parquet files with the wrong columns
+
+Re-ran `dbt build` on the complete data and got a genuine new error (not a
+warn): `dbt_utils.unique_combination_of_columns` on `stg_t100_segment`
+failed with `schema mismatch in glob: column "AIRCRAFT_CONFIG" was read
+from ...2015_1.parquet, but could not be found in ...2015_10.parquet`.
+
+**Root cause, confirmed before fixing, not assumed**: `aircraft_config`
+and `region` were added to `T100_SEGMENT`'s `REQUIRED_COLUMNS` mid-session
+(2026-08-06, chasing the T-100 duplicate-key test failure) — but the
+historical pull was already a long-running Python process at that point,
+started hours earlier, with the *old* version of `schemas.py` already
+loaded in memory. Python doesn't hot-reload an already-imported module, so
+every T-100 file that process converted afterward (135 of 136, once the
+pull's T-100 phase actually started on 2026-08-07) used the stale
+pre-fix column set. Only the *one* file I manually deleted and
+reconverted by hand that same day (2015 Q1, to verify the duplicate-key
+fix) has the correct, current schema — leaving exactly one file
+inconsistent with the other 135, which is precisely what a `read_parquet`
+glob across mismatched schemas surfaces as an error rather than silently
+merging.
+
+**Scope check, not assumed**: this only affects `t100_segment`. No other
+dataset's `REQUIRED_COLUMNS` changed after its long-running download phase
+had already started this session (DB1B Market/Coupon's `ItinID` removal
+and OTP's schema were both settled before the pull began).
+
+**Fixed**: deleted all 136 `data/raw/t100_segment_parquet/*.parquet` files
+and regenerated them from the already-cached zips (zero new network
+requests — same cache-first property that made the `ItinID` decision
+reversible applies here too). `dbt build` re-run after regeneration: see
+below.
+
+**Lesson for next time, recorded rather than just fixed**: a long-running
+ingestion process and an in-session schema change are a real combination
+worth watching for specifically — the fix (add a column) was correct and
+tested at the time, but its effect on an *already-running* process wasn't
+checked. The column contract (`validate_columns`) catches a column
+*missing from the source*; it doesn't catch a column *missing from an
+older sibling file already on disk*. That's a real gap this incident
+exposed — no code change proposed for it this round (a cross-file
+schema-consistency check is a reasonable follow-up, not built here), but
+worth naming so it isn't quietly forgotten.
+
+---
+
+## Module 1/2, round 4 (2026-08-06) — unsourced-assumption audit
+
+Triggered by the `tk_carrier` incident in the previous round: a fabricated
+`accepted_values` list, presented as derived from real data when it wasn't,
+caught by the test that pointed at it. The actual lesson isn't "fix that
+one list" — it's that nothing else in this pipeline had a test pointing at
+it. This section is that audit.
+
+### The full table
+
+| Constant | Value | Where | Origin | Verifiable? |
+|---|---|---|---|---|
+| Study window start | 2015 Q1 | `config.py` `START_YEAR/QUARTER` | Build plan design decision | Judgment |
+| DB1B study window end | 2025 Q2 (probed, but now known fixed) | `download_all.py` probe | Believed a rolling reporting lag; **actually the permanent end of DB1B** (discontinued July 2025 → DB1C/OD40) | **Verified — see amendment log; previous characterization was wrong** |
+| OTP/T-100 window end | probed dynamically (2026-05 as of last probe) | same | Genuinely a rolling lag, unaffected by the DB1B/DB1C transition | Verified (BTS still updating monthly) |
+| COVID exclusion window | 2020 Q1 – 2021 Q4 | `config.py` `COVID_EXCLUDED_QUARTERS` | Build plan design decision | Judgment (grounded in the well-known pandemic timeline, but the exact quarter boundaries are a choice, not a citation) |
+| Designated entrant carriers | WN, NK, F9, G4, SY, MX, B6 | `config.py` `DESIGNATED_ENTRANTS` | Build plan definition | Judgment |
+| Metro groups: NYC, CHI, WAS, SFO, LAX, DFW, HOU (7 of 8) | see `METRO_GROUPS` | `config.py` | Build plan | **Verified**: exact match to BTS's own `CityMarketID` field in the landed data |
+| Metro group: MIA (incl. PBI) | MIA/FLL/PBI | `config.py` | Build plan | **Mixed**: BTS's own `CityMarketID` splits PBI out (34027 vs. 32467 for MIA/FLL); OMB's official Metropolitan Statistical Area (CBSA 33100, "Miami-Fort Lauderdale-West Palm Beach") unifies all three counties. Kept on the OMB basis, discrepancy recorded, not hidden. |
+| DB1B Market fare floor | $50 (was $20) | `dbt/models/staging/stg_db1b_market.sql` | **Amended this round** | Moderate: DOT "Ask a Librarian" FAQ, official but phrased as an example, no primary methodology PDF found |
+| DB1B Market fare ceiling | 99.5th percentile within year | same | Build plan | Judgment (outlier-trimming convention; no BTS-specific guidance found either way) |
+| CPI series | FRED `CPIAUCNS` (CPI-U, not seasonally adjusted, monthly) | `dbt/seeds/seed_cpi_quarterly.csv` | This project's choice, this round | Series itself verifiable (BLS via FRED); NSA-vs-SA choice is judgment — NSA is the economics convention for deflating a nominal value actually transacted in a specific period, not smoothing away seasonal fare patterns |
+| CPI base quarter | 2015 Q1 = 100% | `dbt_project.yml` var `cpi_base_year/quarter` | This project's choice | Judgment (matches study start; build plan only said "a fixed base quarter," didn't specify which) |
+| T-100 `CLASS` filter = 'F' | Scheduled Passenger/Cargo | `config.py` `T100_SCHEDULED_PASSENGER_CLASS` | Sourced prior round | **Verified**: 14 CFR 291.45(c)(1), via Cornell LII mirror, citation recorded in `config.py` and `PROGRESS.md` |
+| Single-carrier restriction | `TkCarrierChange=0 AND OpCarrierChange=0` | `dbt/models/staging/stg_db1b_market.sql` | Build plan text ("restrict to single-carrier itineraries") | Judgment/methodological convention (standard in airfare literature that interline fares are unreliable) — **precise definition and differential impact documented below, this round** |
+| 500-passenger treatment threshold (Module 3, not built) | 500 | Build plan | Build plan explicitly frames this as "Proposed rule" | **Judgment — marked as such now, before Module 3 exists, so it can't later be mistaken for a sourced value** |
+| T+1 persistence requirement (Module 3, not built) | 1 quarter | Build plan | Same | Judgment |
+| Alternative treatment thresholds (Module 4 robustness, not built) | 250 / 1000 | Build plan | Same | Judgment |
+| Row-count anomaly thresholds | 60% / 160%, 4 nearest neighbours | `audit_row_counts.py` | **User-specified directly**, prior round | Not a citation — a project design decision made explicitly by the user, correctly attributed as such |
+| Fare-distribution stability test | 8-quarter trailing window, 3 std devs | `dbt/tests/assert_fare_distribution_stable.sql` | Build plan text, verbatim | Judgment / statistical convention (3σ is common; no BTS-specific backing) |
+| ItinID keep/drop margin | "at least 1.5 GB spare" | Prior-round user instruction | User-specified directly | Project decision, correctly attributed |
+| Memory-guard threshold | "roughly a quarter of available RAM" / "1.5x measured peak" | Prior-round + this round user instruction | User-specified directly | Project decision, correctly attributed |
+| `SIZE_SAFETY_MARGIN` | 1.3x | `download_all.py` | This project's engineering heuristic | Judgment |
+| `REQUEST_DELAY_SECONDS` | 3 | `download_all.py` | This project's engineering choice, informed by user's general "space requests deliberately" instruction (no specific number given) | Judgment |
+| `MAX_RETRIES` / `RETRY_BACKOFF_SECONDS` | 3 / 5 | `bts_client.py` | This project's engineering choice | Judgment |
+| `MEASURED_BYTES_PER_PERIOD` | measured from 2015 Q1/Jan-2015 | `download_all.py` | **Empirically measured**, this project | Verified for that one period; extrapolated to all periods (the extrapolation itself is judgment, flagged as such in the original comment) |
+| `tk_carrier` `accepted_values` list | 90 codes | `dbt/models/staging/schema.yml` | Re-derived from actual data this round (see incident) | **Verified — empirical, from the landed data itself, reproducibility confirmed by re-running the query twice** |
+| `mkt_geo_type`/`itin_geo_type` accepted values | {1, 2} | same | Derived from observed data | Verified the *set* is complete (only 2 values observed); the semantic meaning (1=domestic, 2=international, by BTS convention) was **not** independently confirmed against BTS documentation — noted here rather than asserted as fact |
+
+### What changed vs. what's flagged-but-kept
+
+**Changed** (guidance won, per instruction): DB1B fare floor $20→$50; "data
+errors" framing removed for zero/low fares; DB1B end-date characterization
+corrected from "lag" to "permanent, pending DB1C."
+**Flagged, not changed** (real judgment calls, now labeled instead of
+looking like facts): 99.5th percentile ceiling, COVID window boundaries,
+designated-entrant list, 500-pax/T+1/250/1000 Module 3-4 thresholds,
+8-quarter/3σ fare-stability window, CPI base quarter, engineering
+constants (retry/backoff/delay/safety-margin).
+**All of the above copied into `README.md`'s new Limitations section.**
+
+### Single-carrier rule — precise definition
+
+**Field(s) used**: `TkCarrierChange` (Ticketing Carrier Change Indicator)
+and `OpCarrierChange` (Operating Carrier Change Indicator), both must equal
+0. Implemented in `stg_db1b_market.sql`'s `single_carrier` CTE.
+
+**Grain the condition is evaluated at**: the DB1B **Market** row itself —
+i.e. one *directional* origin-destination market within an itinerary. A
+round trip JFK↔LAX produces two Market rows (JFK→LAX and LAX→JFK), each
+independently evaluated; a one-way market that itself involves connecting
+flights (e.g. JFK→ORD→LAX, one direction) is still a single Market row,
+and `TkCarrierChange`/`OpCarrierChange` flag whether the *coupons composing
+that one direction* involved a ticketing or operating carrier change.
+
+**What is therefore excluded, precisely**: any one-way market whose
+constituent flight segments were **interlined** — sold and/or operated
+across more than one carrier for that direction of travel. It does **not**
+exclude:
+- Connecting itineraries generally — a same-carrier connection (e.g. all
+  segments on AA) has `TkCarrierChange=0`, `OpCarrierChange=0` and is kept.
+- The other direction of a round trip on a different carrier — each
+  direction is its own Market row, evaluated independently.
+
+**What is excluded, in plain language**: itineraries where the passenger's
+fare was split or allocated across two or more airlines for that leg of
+travel, because BTS's own fare-allocation methodology for those tickets is
+not reliable at the single-carrier level (the build plan's stated reason).
+
+### Differential drop-rate check (measured on the full, complete `db1b_market`, 42/42 quarters, raw/unfiltered)
+
+Overall drop rate: 20.12% (matches the previously-reported funnel number).
+Broken out:
+
+**By hub status** (hub proxy: top 20 airports by total raw passenger
+volume in this dataset — **a proxy constructed for this check, not the
+official FAA large-hub classification**, labeled as such deliberately):
+
+| Origin | Dest | Raw rows | Single-carrier rows | Drop rate |
+|---|---|---|---|---|
+| hub | hub | 42,058,467 | 39,665,388 | **5.69%** |
+| hub | non-hub | 68,551,883 | 56,239,485 | 17.96% |
+| non-hub | hub | 68,321,730 | 55,975,680 | 18.07% |
+| non-hub | non-hub | 93,357,682 | 65,620,842 | **29.71%** |
+
+**By distance decile** (deciles 1=shortest to 10=longest): drop rate rises
+from **4.47%** (decile 1) to **25-26%** across deciles 6-8, easing slightly
+at the longest decile (25.26%). Monotonically higher for longer routes,
+consistent with connections/interlining being more common on long-haul.
+
+**By whether the route (directional Origin→Dest pair) is ever served by a
+designated LCC/ULCC anywhere in the window**:
+
+| | Raw rows | Single-carrier rows | Drop rate |
+|---|---|---|---|
+| Ever LCC-served | 236,351,732 | 202,868,490 | **14.17%** |
+| Never LCC-served | 35,938,030 | 14,632,905 | **59.28%** |
+
+**This is the finding that matters for Module 4**: the never-treated
+control pool is built disproportionately from routes that lose *more than
+4x* the share of raw observations to this filter compared to LCC-adjacent
+routes (59.28% vs. 14.17% dropped). Combined with the hub-status pattern —
+LCC entry in this study concentrates on point-to-point routes, and
+point-to-point (non-hub/non-hub) routes lose nearly 30% of raw rows vs.
+5.7% for hub-to-hub — treated and control samples are not measured with
+the same fidelity before a single Module 4 estimate runs.
+
+**Per instruction: the filter is not changed on this finding.** Recorded
+as a `README.md` limitation and added as a new Module 4 robustness check
+(re-estimate including interline itineraries with an allocated fare) —
+see the build plan amendment above.
+
+---
+
+## Module 1/2 — final numbers on complete data (2026-08-09)
+
+Module 1 data acquisition is done (357/358 periods; the 1 remaining,
+T-100 2026-05, is genuinely not yet published — see above). `dbt build`
+is green on the full dataset. This section supersedes every earlier
+"partial-data snapshot" table in this file with final numbers — noted
+explicitly since two things changed shape once full data arrived, and
+both are logged as corrections, not silently swapped in:
+
+1. **T-100 Parquet schema bug, found and fixed**: the long-running pull
+   process had the pre-fix `schemas.py` (missing `aircraft_config`/
+   `region`) loaded in memory for its entire run, so all but 1 of 136
+   T-100 Parquet files were written with the stale schema. `dbt build`
+   caught it immediately as a `read_parquet` glob schema mismatch — not
+   silently merged. Root-caused (a long-running process + a mid-session
+   schema change don't mix without a restart), fixed by regenerating all
+   136 files from the already-cached zips (zero new network calls), not
+   worked around.
+2. **T-100 passengers-exceeds-seats, corrected at scale**: the 1-month
+   sample suggested "2 rows, both off by 1." At full scale it's 190 rows
+   (0.0057% of 3,362,519), spread across 36 carriers including several of
+   this study's own designated entrants, with a real tail up to 276
+   passengers over seats on some rows — not the tidy small-carrier quirk
+   the sample implied. No single clean explanation confirmed; most likely
+   a mid-month aircraft/configuration swap not captured by the single
+   monthly `SEATS` figure. Still kept at `warn` (0.0057% of rows), but the
+   test's inline documentation was corrected rather than left describing
+   the sample-based story once the real one was known.
+
+### Final row counts (all periods landed)
+
+| Dataset | Periods landed | Raw rows |
+|---|---|---|
+| db1b_market | 42/42 (complete) | 272,289,762 |
+| db1b_coupon | 42/42 (complete) | 411,479,594 |
+| otp | 137/137 (complete) | 72,961,841 |
+| t100_segment | 136/137 (2026-05 not yet published) | 4,439,677 |
+
+### Final cleaning-rule funnel
+
+| Model | Rule | Rows in | Rows out | Dropped |
+|---|---|---|---|---|
+| stg_db1b_market | raw → single-carrier restriction | 272,289,762 | 217,501,395 | 54,788,367 (20.12%) |
+| stg_db1b_market | → fare bounds ($50 floor, p99.5 ceiling) | 217,501,395 | 201,096,733 | 16,404,662 (7.54%) |
+| stg_db1b_market | **total** | 272,289,762 | 201,096,733 | 71,193,029 (26.15%) |
+| stg_t100_segment | CLASS='F' filter | 4,439,677 | 3,362,519 | 1,077,158 (24.26%) |
+| stg_db1b_coupon | (no row-dropping rule) | 411,479,594 | 411,479,594 | 0 |
+| stg_otp | (no row-dropping rule) | 72,961,841 | 72,961,841 | 0 |
+
+(Single-carrier and fare-bounds drop rates on `db1b_market` are essentially
+unchanged from the earlier partial-data measurement — 20.12%/7.54% then
+vs. now, confirming that snapshot was already representative. T-100's
+CLASS='F' drop rate moved from 22.50% on the 1-month sample to 24.26% on
+the full 136 months — close, not identical, as expected with 136x more
+data.)
+
+### Final row-count anomaly check (all 4 datasets, complete)
+
+3 flags total across 315 landed periods — all COVID, nothing else:
+`db1b_market` 2020 Q2 (27% of neighbour median), `db1b_coupon` 2020 Q2
+(28%), `otp` May 2020 (54%). `t100_segment`: zero anomalies.
+
+### `dbt build --target duckdb_dev`: 36 pass, 3 warn, 0 error — final
+
+Third warn (`dbt_utils.unique_combination_of_columns` on
+`stg_t100_segment`, 5 duplicate groups / 10 rows, 0.0003% of the table)
+only appeared once full data landed — see the schema.yml comment for the
+investigation (all 5 groups are the same tiny Alaska bush carrier, and
+FREIGHT/MAIL genuinely differ between the "duplicate" rows, so this isn't
+a missing-dimension bug like the earlier two rounds were). Converted to
+warn on the same reasoning as the other two, documented inline, not
+silently bundled in without mention.
+
+`dbt docs generate` re-run on the complete data; lineage graph unchanged
+in structure (same 4 sources, same 2 seeds), row counts in the catalog
+now final.
