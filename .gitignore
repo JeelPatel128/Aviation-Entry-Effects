@@ -26,6 +26,7 @@ dbt/logs/
 dbt/*.duckdb
 dbt/*.duckdb.wal
 dbt/package-lock.yml
+dbt/.user.yml
 
 # OS
 .DS_Store

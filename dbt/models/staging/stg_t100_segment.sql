@@ -1,0 +1,57 @@
+{#
+  T-100 Domestic Segment staging: seats, departures, aircraft type,
+  capacity. Filtered to scheduled passenger service only -- a
+  unit-of-analysis decision, not a null-handling fix (see PROGRESS.md,
+  2026-08-06, "T-100 service class filter"). Source: 14 CFR 291.45(c)(1).
+  G/P are cargo-only, L is nonscheduled/charter; none compete on posted
+  fares the way scheduled passenger service does, and this filter also
+  removes 100% of the blank-UNIQUE_CARRIER rows found in Module 1 as a
+  byproduct, not the mechanism.
+#}
+
+with source as (
+
+    select
+        YEAR                  as year,
+        QUARTER               as quarter,
+        MONTH                 as month,
+        ORIGIN                as origin,
+        DEST                  as dest,
+        UNIQUE_CARRIER        as unique_carrier,
+        CARRIER               as carrier,
+        AIRLINE_ID            as airline_id,
+        DEPARTURES_SCHEDULED  as departures_scheduled,
+        DEPARTURES_PERFORMED  as departures_performed,
+        SEATS                 as seats,
+        PASSENGERS            as passengers,
+        DISTANCE              as distance,
+        DISTANCE_GROUP        as distance_group,
+        CLASS                 as service_class,
+        AIRCRAFT_TYPE         as aircraft_type,
+        AIRCRAFT_GROUP        as aircraft_group,
+        AIRCRAFT_CONFIG       as aircraft_config,
+        REGION                as region
+    from {{ raw_source('t100_segment') }}
+
+),
+
+-- Cleaning rule (locked 2026-08-06, not in the original build plan text):
+-- scheduled passenger service only.
+scheduled_passenger_only as (
+
+    select *
+    from source
+    where service_class = 'F'
+
+),
+
+final as (
+
+    select
+        *,
+        {{ is_covid_quarter('year', 'quarter') }} as is_covid_excluded_quarter
+    from scheduled_passenger_only
+
+)
+
+select * from final

@@ -1,0 +1,23 @@
+version: 2
+
+sources:
+  - name: raw_bts
+    description: >
+      Pruned Parquet cache written by src/ingest/to_parquet.py. On the
+      duckdb_dev target, dbt-duckdb's `external_location` meta key makes
+      these proper source nodes backed by read_parquet(), instead of the
+      target-branching macro this project used at first (see PROGRESS.md,
+      2026-08-06, "lineage graph completeness fix").
+    tables:
+      - name: db1b_market
+        meta:
+          external_location: "{{ var('raw_data_dir') }}/db1b_market_parquet/*.parquet"
+      - name: db1b_coupon
+        meta:
+          external_location: "{{ var('raw_data_dir') }}/db1b_coupon_parquet/*.parquet"
+      - name: t100_segment
+        meta:
+          external_location: "{{ var('raw_data_dir') }}/t100_segment_parquet/*.parquet"
+      - name: otp
+        meta:
+          external_location: "{{ var('raw_data_dir') }}/otp_parquet/*.parquet"

@@ -1,0 +1,145 @@
+version: 2
+
+models:
+  - name: stg_db1b_market
+    description: >
+      DB1B Market, restricted to single-carrier itineraries with fare
+      floor/ceiling applied, CPI-deflated to 2015 Q1 dollars, metro-collapsed,
+      COVID quarters flagged (not dropped). Complete for the full study
+      window (2015 Q1 - 2025 Q2) as of this schema being written.
+    columns:
+      - name: mkt_id
+        description: Unique per market row (BTS's documented Market<->Coupon join key).
+        tests:
+          - unique
+          - not_null
+      - name: origin
+        tests: [not_null]
+      - name: dest
+        tests: [not_null]
+      - name: year
+        tests: [not_null]
+      - name: quarter
+        tests: [not_null]
+      - name: tk_carrier
+        tests:
+          - not_null
+          - accepted_values:
+              # Derived from the actual (complete, all 42 quarters) data --
+              # `select distinct tk_carrier from stg_db1b_market`, verified
+              # reproducible by re-running it twice. Not an external
+              # canonical registry; if BTS data lands with a carrier code
+              # never seen before, this is meant to fail and be
+              # re-derived, not silently pass. (Note in PROGRESS.md,
+              # 2026-08-06: the first version of this list was NOT actually
+              # copied from the query output -- only the count (90) and
+              # first 10 codes had been printed -- and was written from
+              # general knowledge of plausible IATA codes instead. That
+              # produced a same-size but wrong list and a real, caught test
+              # failure. This is the corrected, actually-queried list.)
+              arguments:
+                values: ['3M','4B','7H','9K','9W','9X','AA','AC','AD','AF','AM','AN','AS','AT','AV','AY','AZ','B6','BA','BB','BR','C5','CA','CM','CX','CZ','DL','EI','EK','ET','EV','EY','F9','FI','FJ','G3','G4','HA','IB','JL','K5','KE','KG','KL','KQ','KS','LA','LF','LH','LX','LY','MQ','MW','MX','NH','NK','NZ','OK','OO','OS','OZ','PR','QF','QR','QX','RJ','S5','SK','SN','SQ','SU','SY','TK','TN','TP','UA','US','VA','VC','VS','VX','WN','WP','WS','X4','XP','YV','YX','ZK','ZW']
+      - name: op_carrier
+        tests: [not_null]
+      - name: mkt_fare
+        description: Nominal fare, single-carrier itineraries only, floor/ceiling applied.
+        tests: [not_null]
+      - name: mkt_fare_real_2015q1
+        description: mkt_fare deflated to constant 2015 Q1 dollars via seed_cpi_quarterly.
+        tests: [not_null]
+      - name: mkt_geo_type
+        tests:
+          - accepted_values: {arguments: {values: ['1', '2']}}
+      - name: itin_geo_type
+        tests:
+          - accepted_values: {arguments: {values: ['1', '2']}}
+      - name: is_covid_excluded_quarter
+        tests: [not_null]
+
+  - name: stg_db1b_coupon
+    description: >
+      DB1B Coupon, standardized and COVID-flagged. No row-dropping cleaning
+      rule applies here (fare bounds/single-carrier/CPI/metro are all about
+      the fare outcome, which lives in Market) -- see model docstring.
+    columns:
+      - name: mkt_id
+        tests: [not_null]
+      - name: seq_num
+        tests: [not_null]
+      - name: origin
+        tests: [not_null]
+      - name: dest
+        tests: [not_null]
+    tests:
+      - dbt_utils.unique_combination_of_columns:
+          combination_of_columns: [mkt_id, seq_num]
+
+  - name: stg_t100_segment
+    description: >
+      T-100 Domestic Segment, filtered to scheduled passenger service
+      (CLASS='F') per the locked unit-of-analysis decision (PROGRESS.md,
+      2026-08-06). Seats, departures, aircraft type, capacity.
+    columns:
+      - name: service_class
+        tests:
+          - accepted_values: {arguments: {values: ['F']}}
+      - name: unique_carrier
+        tests: [not_null]
+      - name: origin
+        tests: [not_null]
+      - name: dest
+        tests: [not_null]
+      - name: seats
+        tests: [not_null]
+      - name: passengers
+        tests: [not_null]
+    tests:
+      # NOTE (2026-08-06): two rounds of the same lesson on the 1-month
+      # sample. Round 1 omitted aircraft_config -- caught 58 real duplicate
+      # groups on 2015 Q1 alone (e.g. ANC-ADK/AS/617 twice with different
+      # departures/seats/passengers each time). Round 2, after adding
+      # aircraft_config, still had 11 duplicate groups (e.g.
+      # EWR-ORD/UA/626/config-1 with departures_performed=1 vs 24) --
+      # traced to REGION (carrier operation region, e.g. domestic vs
+      # Atlantic), also previously pruned. Both added back to
+      # src/common/schemas.py and this model.
+      #
+      # NOTE (2026-08-09), on the complete 136-month dataset (3,362,519
+      # rows): 5 more duplicate groups (10 rows total -- 0.0003% of the
+      # table), all the same tiny Alaska bush carrier (K3, Venture Travel
+      # LLC dba Taquan Air Service) on ~10-mile routes with single-digit
+      # seat counts. Checked every available raw column, not just the ones
+      # in this grain: FREIGHT and MAIL genuinely differ between the
+      # duplicate rows (e.g. FREIGHT 2 vs 119, MAIL 1173 vs 693) while
+      # every dimension in this test's grain matches exactly -- these read
+      # as separate individual-flight submissions for an irregular small
+      # operator that BTS's own monthly aggregation didn't merge, not a
+      # missing schema dimension this time. severity: warn, per the same
+      # reasoning as the other two known findings in this file (real,
+      # tiny-magnitude, explainable by source data behavior -- forcing a
+      # fix here would mean adding FREIGHT/MAIL, an outcome measure not a
+      # dimension, to a uniqueness key, which defeats the test).
+      - dbt_utils.unique_combination_of_columns:
+          combination_of_columns: [year, month, origin, dest, unique_carrier, aircraft_type, aircraft_config, region]
+          config:
+            severity: warn
+
+  - name: stg_otp
+    description: >
+      On-Time Performance, standardized and COVID-flagged. Delay and
+      cancellation controls. Flight-level grain: NOT asserted unique on the
+      pruned column set kept (build plan explicitly dropped Flight_Number/
+      Tail_Number to stay inside the BigQuery storage budget -- see
+      PROGRESS.md), and multiple same-day same-route same-carrier flights
+      are expected, not a data quality issue. No composite-uniqueness test
+      is applied for that reason, deliberately, rather than asserting
+      something false.
+    columns:
+      - name: origin
+        tests: [not_null]
+      - name: dest
+        tests: [not_null]
+      - name: reporting_airline
+        tests: [not_null]
+      - name: flight_date
+        tests: [not_null]

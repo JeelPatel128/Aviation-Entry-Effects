@@ -1,0 +1,37 @@
+name: "aviation_entry_effects"
+version: "1.0.0"
+config-version: 2
+
+profile: "aviation_entry_effects"
+
+model-paths: ["models"]
+seed-paths: ["seeds"]
+macro-paths: ["macros"]
+test-paths: ["tests"]
+analysis-paths: ["analyses"]
+
+clean-targets:
+  - "target"
+  - "dbt_packages"
+
+vars:
+  # Relative to the dbt/ project directory (DuckDB resolves read_parquet()
+  # paths relative to the invoking process's cwd, so `dbt build` must be run
+  # from dbt/ — see README). Ignored entirely on the bigquery target, which
+  # reads already-loaded tables instead; see macros/raw_source.sql.
+  raw_data_dir: "../data/raw"
+  # Fixed base quarter for CPI deflation: all fares expressed in these
+  # dollars. 2015 Q1 chosen as the study window's own start (see
+  # PROGRESS.md, 2026-08-06, CPI sourcing note) — not specified by the
+  # build plan, which only said "a fixed base quarter."
+  cpi_base_year: 2015
+  cpi_base_quarter: 1
+  covid_excluded_quarters: [
+    [2020, 1], [2020, 2], [2020, 3], [2020, 4],
+    [2021, 1], [2021, 2], [2021, 3], [2021, 4],
+  ]
+
+models:
+  aviation_entry_effects:
+    staging:
+      +materialized: view

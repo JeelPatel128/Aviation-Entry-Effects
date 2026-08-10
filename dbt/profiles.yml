@@ -1,0 +1,21 @@
+aviation_entry_effects:
+  target: duckdb_dev
+  outputs:
+    duckdb_dev:
+      type: duckdb
+      path: "aviation_dev.duckdb"
+      threads: 4
+
+    # Stubbed, not wired up yet — GCP project doesn't exist (see
+    # PROGRESS.md). Do not delete or rewrite this when working on the
+    # duckdb_dev target; the point of dev-on-DuckDB is that the modeling
+    # logic ports to this target later with minimal changes, and that's
+    # only checkable if this stays in sync with what duckdb_dev actually
+    # needs (dataset/schema names, not connection details).
+    bigquery:
+      type: bigquery
+      method: oauth
+      project: "REPLACE_WITH_GCP_PROJECT_ID"
+      dataset: "aviation_analytics"
+      threads: 4
+      location: "US"
