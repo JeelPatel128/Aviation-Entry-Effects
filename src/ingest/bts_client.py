@@ -135,39 +135,87 @@ def download_otp(year: int, month: int, dest_dir: Path) -> DownloadResult:
     return DownloadResult("otp", year, month, dest_path, n, cached=False)
 
 
+T100_URL = f"{BTS_DL_SELECT_FIELDS_URL}?gnoyr_VQ={T100_SEGMENT_GNOYR_VQ}&QO_fu146_anzr={T100_SEGMENT_QO_FU146_ANZR}"
+
+# BTS's own text when a queried month hasn't been published yet, confirmed
+# live 2026-08-10 (e.g. "No data available for August 2026") -- a normal,
+# expected outcome, not a site-changed-underneath-us error. Matched
+# case-insensitively on the substring only, not the full sentence with the
+# month name, since that varies per query.
+T100_NO_DATA_MARKER = "no data available"
+
+
+class T100NotYetPublished(Exception):
+    """Raised when BTS's own response says a queried T-100 month has no
+    data yet -- distinct from every other failure mode (which stays a
+    RuntimeError), so callers can tell "genuinely not out yet" apart from
+    "something is actually broken" without parsing message text."""
+
+
+def _t100_query(year: int, month: int) -> requests.Response:
+    """One GET (for fresh single-use __VIEWSTATE/__EVENTVALIDATION tokens)
+    + POST against T-100's on-demand query form. Shared by the real
+    download and the availability probe so both see the exact same
+    request BTS does -- the only way to know whether a T-100 month is
+    published, since there's no separate lightweight status endpoint.
+    """
+    sess = _session()
+    r1 = sess.get(T100_URL, timeout=60)
+    r1.raise_for_status()
+    soup = BeautifulSoup(r1.text, "html.parser")
+
+    def hidden(name: str) -> str:
+        tag = soup.find("input", {"name": name})
+        return tag["value"] if tag and tag.has_attr("value") else ""
+
+    data = {
+        "__VIEWSTATE": hidden("__VIEWSTATE"),
+        "__VIEWSTATEGENERATOR": hidden("__VIEWSTATEGENERATOR"),
+        "__EVENTVALIDATION": hidden("__EVENTVALIDATION"),
+        "__EVENTTARGET": "",
+        "__EVENTARGUMENT": "",
+        "cboGeography": "All",
+        "cboYear": str(year),
+        "cboPeriod": str(month),
+        "chkAllVars": "on",
+        "chkDownloadZip": "on",
+        "btnDownload": "Download",
+    }
+    r2 = sess.post(T100_URL, data=data, timeout=180)
+    r2.raise_for_status()
+    return r2
+
+
+def probe_t100_available(year: int, month: int) -> bool:
+    """True/False, never raises for the ordinary not-yet-published case.
+
+    Does the exact same request as a real download and throws the response
+    body away either way -- there is no cheaper way to ask BTS's on-demand
+    T-100 endpoint "is this month out yet" than to actually query it.
+    """
+    r = _t100_query(year, month)
+    if "zip" in (r.headers.get("Content-Type") or ""):
+        return True
+    if T100_NO_DATA_MARKER in r.text.lower():
+        return False
+    raise RuntimeError(
+        f"T-100 {year}-{month:02d} probe got neither a zip nor the expected "
+        f"'{T100_NO_DATA_MARKER}' message (Content-Type={r.headers.get('Content-Type')!r}). "
+        "The site's ASP.NET form fields may have changed."
+    )
+
+
 def download_t100_segment(year: int, month: int, dest_dir: Path) -> DownloadResult:
     dest_path = dest_dir / "t100_segment" / f"T_T100D_SEGMENT_US_CARRIER_ONLY_{year}_{month}.zip"
     if _is_valid_cached_zip(dest_path):
         return DownloadResult("t100_segment", year, month, dest_path, dest_path.stat().st_size, cached=True)
 
-    url = f"{BTS_DL_SELECT_FIELDS_URL}?gnoyr_VQ={T100_SEGMENT_GNOYR_VQ}&QO_fu146_anzr={T100_SEGMENT_QO_FU146_ANZR}"
     last_err = None
     for attempt in range(1, MAX_RETRIES + 1):
         try:
-            sess = _session()
-            r1 = sess.get(url, timeout=60)
-            r1.raise_for_status()
-            soup = BeautifulSoup(r1.text, "html.parser")
-
-            def hidden(name: str) -> str:
-                tag = soup.find("input", {"name": name})
-                return tag["value"] if tag and tag.has_attr("value") else ""
-
-            data = {
-                "__VIEWSTATE": hidden("__VIEWSTATE"),
-                "__VIEWSTATEGENERATOR": hidden("__VIEWSTATEGENERATOR"),
-                "__EVENTVALIDATION": hidden("__EVENTVALIDATION"),
-                "__EVENTTARGET": "",
-                "__EVENTARGUMENT": "",
-                "cboGeography": "All",
-                "cboYear": str(year),
-                "cboPeriod": str(month),
-                "chkAllVars": "on",
-                "chkDownloadZip": "on",
-                "btnDownload": "Download",
-            }
-            r2 = sess.post(url, data=data, timeout=180)
-            r2.raise_for_status()
+            r2 = _t100_query(year, month)
+            if T100_NO_DATA_MARKER in r2.text.lower() and "zip" not in (r2.headers.get("Content-Type") or ""):
+                raise T100NotYetPublished(f"T-100 {year}-{month:02d}: BTS reports no data available yet")
             if "zip" not in (r2.headers.get("Content-Type") or ""):
                 raise RuntimeError(
                     f"Expected a zip response for T-100 {year}-{month:02d}, "
@@ -176,6 +224,8 @@ def download_t100_segment(year: int, month: int, dest_dir: Path) -> DownloadResu
                 )
             n = _write_and_validate_zip(r2.content, dest_path)
             return DownloadResult("t100_segment", year, month, dest_path, n, cached=False)
+        except T100NotYetPublished:
+            raise  # not transient, don't burn retries on an expected outcome
         except Exception as e:  # noqa: BLE001 - retry loop, re-raised below on final attempt
             last_err = e
             log.warning("T-100 download attempt %d/%d failed for %s-%02d: %s", attempt, MAX_RETRIES, year, month, e)

@@ -37,7 +37,13 @@ from src.common.config import (
     START_YEAR,
     USER_AGENT,
 )
-from src.ingest.bts_client import download_db1b, download_otp, download_t100_segment
+from src.ingest.bts_client import (
+    T100NotYetPublished,
+    download_db1b,
+    download_otp,
+    download_t100_segment,
+    probe_t100_available,
+)
 from src.ingest.to_parquet import convert_to_parquet
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -48,7 +54,7 @@ LOCK_PATH = DATA_CACHE_DIR / "download.lock"
 AUDIT_FIELDS = [
     "run_ts", "dataset", "year", "period", "status",
     "zip_bytes", "zip_cached", "parquet_bytes", "parquet_rows", "parquet_cached",
-    "path", "error",
+    "path", "schema_fingerprint", "error",
 ]
 
 REQUEST_DELAY_SECONDS = 3
@@ -160,6 +166,32 @@ def probe_latest_otp_month() -> tuple[int, int]:
     return latest
 
 
+def probe_latest_t100_month() -> tuple[int, int]:
+    """Probes T-100's own on-demand query directly instead of reusing OTP's
+    latest month as a proxy.
+
+    That proxy (`download_all.py` used to comment "T100 lag tracks OTP
+    closely") was wrong by exactly one month in practice: BTS's own T-100
+    page said "No data available for May 2026" when OTP's latest was
+    already May 2026 -- April was T-100's real latest (PROGRESS.md,
+    2026-08-07). Walks backward from the current month instead of forward
+    from START_YEAR like probe_latest_otp_month: T-100's actual publication
+    lag is a handful of months, so backward-from-today finds the answer in
+    a few requests instead of ~140 forward probes against a heavier
+    GET+POST endpoint (vs. OTP's plain HEAD).
+    """
+    today = dt.date.today()
+    y, m = today.year, today.month
+    for _ in range(24):  # 24 months back is far more slack than any observed T-100 lag
+        if probe_t100_available(y, m):
+            return y, m
+        m -= 1
+        if m < 1:
+            m = 12
+            y -= 1
+    raise RuntimeError("T-100 probe found no available month in the last 24 months -- something is wrong")
+
+
 def estimate_and_check_disk(n_db1b_quarters: int, n_monthly_periods: int) -> None:
     """Print an upfront storage estimate and abort if headroom is under 2x."""
     zip_total = 0
@@ -196,7 +228,7 @@ def _process_one(dataset: str, download_fn, y: int, p: int) -> dict:
     row = {
         "run_ts": dt.datetime.now().isoformat(), "dataset": dataset, "year": y, "period": p,
         "status": "", "zip_bytes": "", "zip_cached": "", "parquet_bytes": "",
-        "parquet_rows": "", "parquet_cached": "", "path": "", "error": "",
+        "parquet_rows": "", "parquet_cached": "", "path": "", "schema_fingerprint": "", "error": "",
     }
     try:
         zip_res = download_fn(y, p, DATA_RAW_DIR)
@@ -207,11 +239,19 @@ def _process_one(dataset: str, download_fn, y: int, p: int) -> dict:
             "zip_bytes": zip_res.bytes_written, "zip_cached": zip_res.cached,
             "parquet_bytes": pq_res.bytes_written, "parquet_rows": pq_res.row_count,
             "parquet_cached": pq_res.cached, "path": str(pq_res.path),
+            "schema_fingerprint": pq_res.schema_fingerprint,
         })
         log.info(
             "%s %d-%02d: zip=%s (cached=%s) parquet_rows=%d (cached=%s)",
             dataset, y, p, zip_res.path.name, zip_res.cached, pq_res.row_count, pq_res.cached,
         )
+    except T100NotYetPublished as e:
+        # Expected outcome, not a failure: BTS itself says so. Distinct
+        # status so this doesn't read as alarming next to a real "error"
+        # in the audit log or the run summary.
+        row["status"] = "not_published"
+        row["error"] = str(e)
+        log.info("%s %d-%02d: not yet published (%s)", dataset, y, p, e)
     except Exception as e:  # noqa: BLE001 - log and continue, never abort the whole run
         row["status"] = "error"
         row["error"] = str(e)
@@ -258,15 +298,31 @@ def main() -> None:
         start_y, start_p = parse_period(args.start)
 
         db1b_end = probe_latest_db1b_quarter() if args.end == "latest" else parse_period(args.end)
-        monthly_end = probe_latest_otp_month() if args.end == "latest" else parse_period(args.end)
+        otp_end = probe_latest_otp_month() if args.end == "latest" else parse_period(args.end)
+        # T-100 probed directly, not via OTP as a proxy: that proxy was
+        # wrong by one month in practice (PROGRESS.md, 2026-08-07 --
+        # "No data available for May 2026" when OTP's latest was already
+        # May). Only matters for --dataset t100_segment/all; other
+        # datasets don't touch it.
+        t100_end = (
+            probe_latest_t100_month()
+            if args.end == "latest" and args.dataset in ("t100_segment", "all")
+            else otp_end if args.end == "latest"
+            else parse_period(args.end)
+        )
         log.info("DB1B latest available quarter: %s", db1b_end)
-        log.info("OTP/T-100 latest available month: %s", monthly_end)
+        log.info("OTP latest available month: %s", otp_end)
+        log.info("T-100 latest available month: %s", t100_end)
 
         n_db1b_quarters = len(list(quarters_in_range(start_y, start_p, *db1b_end)))
-        n_monthly = len(list(months_in_range(start_y, start_p, *monthly_end)))
+        n_otp_monthly = len(list(months_in_range(start_y, start_p, *otp_end)))
+        n_t100_monthly = len(list(months_in_range(start_y, start_p, *t100_end)))
 
         if args.dataset == "all" and not args.skip_disk_check:
-            estimate_and_check_disk(n_db1b_quarters, n_monthly)
+            # Disk estimate only needs a monthly period count, and OTP/T-100
+            # run for almost the same range in practice -- use whichever is
+            # longer so the pre-flight estimate is never optimistic.
+            estimate_and_check_disk(n_db1b_quarters, max(n_otp_monthly, n_t100_monthly))
 
         all_results: list[dict] = []
 
@@ -275,13 +331,17 @@ def main() -> None:
         if args.dataset in ("db1b_coupon", "all"):
             all_results += run_db1b("Coupon", (start_y, start_p), db1b_end)
         if args.dataset in ("otp", "all"):
-            all_results += run_otp((start_y, start_p), monthly_end)
+            all_results += run_otp((start_y, start_p), otp_end)
         if args.dataset in ("t100_segment", "all"):
-            all_results += run_t100((start_y, start_p), monthly_end)
+            all_results += run_t100((start_y, start_p), t100_end)
 
         n_ok = sum(1 for r in all_results if r["status"] == "ok")
+        not_published = [r for r in all_results if r["status"] == "not_published"]
         failures = [r for r in all_results if r["status"] == "error"]
-        log.info("=== Run summary: %d ok, %d failed (of %d total) ===", n_ok, len(failures), len(all_results))
+        log.info(
+            "=== Run summary: %d ok, %d not yet published, %d failed (of %d total) ===",
+            n_ok, len(not_published), len(failures), len(all_results),
+        )
         if failures:
             log.info("Failed periods:")
             for r in failures:

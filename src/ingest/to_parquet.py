@@ -10,6 +10,7 @@ from BTS even if the Parquet conversion logic changes later.
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
 import logging
 import time
@@ -73,12 +74,51 @@ def _wait_for_memory_headroom(context: str) -> None:
     )
 
 
+def _logical_type(arrow_type) -> str:
+    """Collapses a dictionary-encoded type down to its value type, dropping
+    the index width (int8 vs int16 vs ...).
+
+    PyArrow picks the dictionary index width per-file based on how many
+    distinct values that specific file's category column happens to
+    contain -- e.g. AIRCRAFT_TYPE gets int8 indices in a month with few
+    distinct aircraft types and int16 in a month with more. That's a
+    harmless, data-dependent artifact (confirmed: DuckDB reads across a
+    glob mixing both without error, and dbt build passes on it) and not
+    the failure mode this check exists for -- a genuinely missing or
+    extra column, which is what the T-100 incident actually was. Hashing
+    the raw physical type would flag this harmless variation as a
+    mismatch on essentially every T-100 file; collapsing to the logical
+    value type keeps the check aimed at what actually matters.
+    """
+    if hasattr(arrow_type, "value_type"):  # pyarrow.DictionaryType
+        return f"dictionary<{arrow_type.value_type}>"
+    return str(arrow_type)
+
+
+def schema_fingerprint(parquet_path: Path) -> str:
+    """Hash of the ordered (column name, logical dtype) pairs actually on
+    disk.
+
+    Deliberately reads back the just-written (or cache-hit) file rather
+    than fingerprinting the in-memory DataFrame that produced it -- the
+    T-100 incident (PROGRESS.md, 2026-08-07) was exactly a mismatch
+    between what the in-process code believed the schema was and what an
+    *older sibling file already on disk* actually contained. A
+    fingerprint computed from memory would have reproduced that same
+    blind spot; one computed from the file catches it.
+    """
+    schema = pq.ParquetFile(parquet_path).schema_arrow
+    parts = [f"{field.name}:{_logical_type(field.type)}" for field in schema]
+    return hashlib.sha256("|".join(parts).encode()).hexdigest()[:16]
+
+
 @dataclass
 class ParquetResult:
     path: Path
     row_count: int
     bytes_written: int
     cached: bool
+    schema_fingerprint: str
 
 
 def convert_to_parquet(dataset: str, zip_path: Path, parquet_dir: Path) -> ParquetResult:
@@ -88,8 +128,12 @@ def convert_to_parquet(dataset: str, zip_path: Path, parquet_dir: Path) -> Parqu
         # cache hit without checking it actually opens. Regenerate instead
         # of crashing (and re-crashing on every future run) on a corrupt file.
         try:
-            row_count = pq.ParquetFile(parquet_path).metadata.num_rows
-            return ParquetResult(parquet_path, row_count, parquet_path.stat().st_size, cached=True)
+            pf = pq.ParquetFile(parquet_path)
+            row_count = pf.metadata.num_rows
+            return ParquetResult(
+                parquet_path, row_count, parquet_path.stat().st_size, cached=True,
+                schema_fingerprint=schema_fingerprint(parquet_path),
+            )
         except Exception:  # noqa: BLE001
             pass  # fall through and regenerate from the (separately cached) zip
 
@@ -132,4 +176,7 @@ def convert_to_parquet(dataset: str, zip_path: Path, parquet_dir: Path) -> Parqu
     fsync_file(tmp_path)  # durable before the rename that makes it visible
     atomic_rename(tmp_path, parquet_path)
 
-    return ParquetResult(parquet_path, len(df), parquet_path.stat().st_size, cached=False)
+    return ParquetResult(
+        parquet_path, len(df), parquet_path.stat().st_size, cached=False,
+        schema_fingerprint=schema_fingerprint(parquet_path),
+    )
