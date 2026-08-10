@@ -1,0 +1,17 @@
+# Top-level dependencies for Module 1 (ingestion). Append per-module as the
+# build progresses; requirements.txt is the pip-freeze lockfile generated from
+# this file, not hand-pinned.
+requests
+google-cloud-storage
+google-cloud-bigquery
+google-cloud-bigquery-storage
+pandas
+pyarrow
+db-dtypes
+tqdm
+python-dotenv
+pyyaml
+beautifulsoup4
+lxml
+pytest
+psutil
