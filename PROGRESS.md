@@ -7,8 +7,8 @@ This file is the memory across context resets. Trust it over recollection.
 
 | # | Module | Status |
 |---|---|---|
-| 1 | Data acquisition and landing | Local ingestion complete (357/358 periods; 1 genuinely not-yet-published). BigQuery load + published-record-count check still blocked on GCP — not PASSED yet. |
-| 2 | dbt modeling layer | Staging complete on DuckDB dev target, `dbt build` green (36 pass / 3 warn / 0 error), awaiting review. Intermediate/mart layers not started. BigQuery cutover blocked on GCP. |
+| 1 | Data acquisition and landing | Local ingestion complete (357/358 periods; 1 genuinely not-yet-published). ±5% published-record-count criterion waived and replaced 2026-08-10 (see amendment log) — that blocker is resolved. BigQuery load still blocked on GCP — not PASSED yet. |
+| 2 | dbt modeling layer | Staging complete on DuckDB dev target, `dbt build` green (36 pass / 3 warn / 0 error) — includes a 2026-08-10 fix to `stg_t100_segment` (blank `UNIQUE_CARRIER` at full scale, see amendment log). Intermediate/mart layers not started — blocked on the item-2 nonstop-restriction design decision (2026-08-10, pending), not just on review. BigQuery cutover blocked on GCP. |
 | 3 | Entry event construction | NOT_STARTED |
 | 4 | Causal estimation | NOT_STARTED |
 | 5 | LLM extraction and eval | NOT_STARTED |
@@ -175,6 +175,70 @@ itself is not changed on this finding — recorded as a README limitation
 and tested via this new robustness check instead of assumed away.
 **Edited in:** `aviation_entry_effects_build_plan.md` Module 4 Step 4, this
 file, `README.md` limitations section.
+
+### 2026-08-10 — Module 1, waived: row counts within 5% of BTS published record counts
+
+**Before:** "Row counts within 5% of BTS published record counts" — flagged
+open on 2026-08-05/06 ("I have not located BTS's published counts
+reference yet") and never revisited after that, including through the
+2026-08-07 and 2026-08-09 "complete"/"final" sections — an unresolved
+criterion left implied-done by omission rather than stated as open.
+**After:** the literal criterion is waived — confirmed, on a second and
+deeper search this round (BTS's O&D Survey page, TranStats DatabaseInfo,
+TranStats ReleaseInfo, BTS's own monthly newsroom traffic releases), that
+BTS publishes no per-period record-count reference for DB1B, T-100, or
+OTP that a downloader could check against. In its place: (1) the
+row-count anomaly check (already built, `audit_row_counts.py`) continues
+to cover all four datasets — 3/315 flagged, all COVID, nothing
+unexplained; (2) new for T-100 specifically, `src/ingest/audit_vs_fred_enplanements.py`
+cross-checks T-100's monthly domestic scheduled-passenger sum (`CLASS='F'`)
+against FRED's `ENPLANE` series (BTS-sourced monthly domestic+international
+enplanements, fetched keylessly — same mechanism already used for the CPI
+seed). Empirically stable at 0.860–0.902 across 28 spot-checked months in
+2019/2022/2024 (pre-COVID, COVID-recovery, current); run against all 136
+landed T-100 months, 7 flagged — all 2020 Apr–Oct, ratio rising *toward*
+1.0 as international travel collapsed faster than domestic during COVID.
+Same explainable-not-a-defect signature every other anomaly check in this
+project has found. DB1B and OTP remain covered only by the row-count
+anomaly check — DB1B is a 10% itinerary sample (not directly comparable to
+a monthly enplanement count without a large unvalidated assumption chain)
+and OTP has no passenger field at all.
+**Why:** the criterion cannot be marked PASSED while its status is implied
+by omission — direct user instruction to resolve it explicitly, either by
+locating a reference or waiving with reasoning and a proposed alternative.
+**Triggered by:** direct user instruction, item 3 of a 6-item review round.
+**Edited in:** `aviation_entry_effects_build_plan.md` Module 1 acceptance
+criteria, this file. Implementation: `src/ingest/audit_vs_fred_enplanements.py`.
+
+### 2026-08-10 — Module 2, fixed: T-100 blank-`UNIQUE_CARRIER` not actually eliminated by the `CLASS='F'` filter
+
+**Before:** `stg_t100_segment.sql` selected `UNIQUE_CARRIER` raw and its own
+comment claimed the `CLASS='F'` filter "removes 100% of the blank-
+UNIQUE_CARRIER rows... as a byproduct" — true on the 1-month smoke test (all
+48 blanks were `CLASS='L'`), never re-verified at full scale.
+**After:** false at full scale — 51 of 3,362,519 `CLASS='F'` rows also have
+a blank `UNIQUE_CARRIER` (all as empty string, not SQL `NULL`, which is why
+the existing `not_null` dbt test never caught it: `not_null` tests `IS
+NULL`, not `= ''`). Same pattern as the `CLASS='L'` case — a small carrier
+(e.g. `2HQ` on EWB/HPN/SRQ/PWM/MLB/VRB commuter routes, 2018) with
+`CARRIER` always populated when `UNIQUE_CARRIER` is blank. Fixed via
+`coalesce(nullif(UNIQUE_CARRIER,''), CARRIER)` in the staging model —
+verified zero blanks across all 3,362,519 `CLASS='F'` rows after the fix.
+Also added a `dbt_utils.expression_is_true: != ''` test alongside the
+existing `not_null` on `unique_carrier` so an empty-string blank can't pass
+silently again the way it did before — confirmed both tests pass on
+`dbt build --select stg_t100_segment` post-fix.
+**Why this matters:** this directly bears on the Module 1 acceptance
+criterion "zero rows with null origin, destination, or carrier in the
+staging layer output" — it was silently unmet for `stg_t100_segment` at
+full scale despite the 2026-08-09 "36 pass, 3 warn, 0 error" build status,
+because `not_null` has a blind spot for empty-string blanks that this
+project's own tests didn't otherwise cover.
+**Triggered by:** the item-5 sample-derived-number sweep (direct user
+instruction) — re-verifying the 1-month T-100 `CLASS` breakdown against
+full data surfaced this rather than being found looking for it directly.
+**Edited in:** `dbt/models/staging/stg_t100_segment.sql`,
+`dbt/models/staging/schema.yml`, this file.
 
 ---
 
@@ -553,10 +617,16 @@ deleted.
 Launched 2026-08-06 ~10:01 via the Bash tool's tracked background
 execution: `python -m src.ingest.download_all --dataset all --start 2015-1
 --end latest`. Probed range: DB1B latest available quarter **2025 Q2**
-(real reporting lag of about a year — DB1B is a quarterly survey with slow
-processing), OTP/T-100 latest available month **2026-05** (much shorter
-lag, consistent with monthly operational reporting). That's **42 DB1B
-quarters** and **137 monthly periods** per dataset.
+~~(real reporting lag of about a year — DB1B is a quarterly survey with
+slow processing)~~ **— superseded 2026-08-06, later same day: this is not
+a reporting lag, it's the permanent end of DB1B (discontinued July 2025 →
+DB1C/OD40). See the amendment log entry "Module 1, corrected: DB1B end
+date is not a reporting lag" above; left visible here, struck through
+rather than silently rewritten, since this section is a snapshot of what
+was believed at the time this pull was launched.** OTP/T-100 latest
+available month **2026-05** (much shorter lag, consistent with monthly
+operational reporting — this part was never wrong, see the table below).
+That's **42 DB1B quarters** and **137 monthly periods** per dataset.
 
 This is a genuinely multi-hour run (see timing note above). Not complete as
 of this report — see the chat message for current progress and what's
@@ -1296,3 +1366,272 @@ silently bundled in without mention.
 `dbt docs generate` re-run on the complete data; lineage graph unchanged
 in structure (same 4 sources, same 2 seeds), row counts in the catalog
 now final.
+
+---
+
+## Round 5 (2026-08-10) — git history, control-pool design inputs, criterion resolution, data-quality sweep
+
+Six-item review round. Items 1 and 2 first per instruction; the rest
+follow. No intermediate/mart models touched — item 2's decision is still
+pending, and the build plan explicitly gates that work on it.
+
+### Item 1 — repo now under version control
+
+Zero commits existed across the entire build described in this file until
+today — everything above was real but had never been committed. Found and
+fixed a real `.gitignore` gap in the process: the blanket `*.csv` rule was
+silently excluding `dbt/seeds/seed_cpi_quarterly.csv` and
+`seed_metro_collapse.csv` (checked-in reference data, not raw pulls) —
+added an explicit `!dbt/seeds/*.csv` exception. Also tightened `data/raw/`
++ `data/cache/` to a blanket `data/` (so any future subdirectory is
+covered automatically, not just the two that exist today) and excluded
+`dbt/.user.yml` (a per-machine dbt telemetry UUID, not project state).
+Verified via `git ls-files` / `git status --ignored`: 45 tracked files, 6
+commits, nothing under `data/`, no `.env`, no credential file, no
+`.duckdb` file tracked. Repo has no remote yet — local commits alone were
+the priority; a remote is a separate decision.
+
+### Item 2 — nonstop-restriction and not-yet-treated design inputs (not implemented — decision pending)
+
+Ad hoc analysis only (`/tmp` scratch scripts, not committed — this isn't a
+dbt model, it's numbers to decide between two options). Reads the already-
+cached Parquet directly, no new network requests.
+
+**Hub-status figure clarification, resolved by exact reproduction.**
+Bucket = a Market row's `(Origin ∈ top-20-hub-set, Dest ∈ top-20-hub-set)`,
+directional (hub-set = top 20 airports by total raw passenger volume,
+origin-side + dest-side combined, across the full landed window).
+Denominator = raw row count in that bucket, pre-filter. The reported
+percentage is the **drop rate** = `(raw − single_carrier) / raw` for that
+bucket, i.e. share of raw rows in that specific origin/dest hub-status
+combination removed by the single-carrier filter — not retention, and not
+symmetric (hub→non-hub and non-hub→hub are reported as separate rows: 17.96%
+vs. 18.07%, confirming origin and dest are tracked as an ordered pair).
+Independently reproduced exactly: 5.69% / 17.96% / 18.07% / 29.71%, and
+the ever/never-LCC-served retention split (85.83% / 40.72%) also reproduced
+exactly — both match this file's prior report bit-for-bit, which also
+serves as an independent confirmation those original numbers were correct.
+
+**(a) Nonstop-only restriction — strong positive result.** Nonstop
+determined from DB1B Coupon (`count(*) per MktID = 1`), cross-validated
+against Market's own `MktCoupons` field first: **100% agreement across all
+272,289,762 rows**, zero mismatches — `MktCoupons` is fully trustworthy,
+used the Coupon-derived count anyway per instruction. Nonstop markets are
+single-carrier *by construction* (a single segment can't have a carrier
+change) — so restricting to nonstop doesn't just reduce the differential
+drop, it **eliminates it**: retention is exactly 100% in both the
+ever-LCC-served and never-served buckets under this restriction, vs. the
+85.83%/40.72% split in the current (all-itinerary) population. Route-
+quarters shrink from 1,313,460 to 262,755 (a smaller but fully clean
+dataset). Total distinct metro routes: 112,643 (baseline) → 15,788
+(nonstop-only).
+
+Entry-event counts (this project's first actual computation of real entry
+events under the 4/4-clean-quarter rule — the "expect ~12 pre-COVID + 6
+post-COVID = 18" figure in the amendment log above was quarter-count
+arithmetic on which quarters *could* qualify, not a measurement of real
+carrier behavior):
+
+| Population | Raw qualifying events | Clean (4/4-window) events | Distinct clean entry quarters |
+|---|---|---|---|
+| Baseline (current, all itinerary types) | 301 | 171 | 17 |
+| Nonstop-restricted | 568 | 371 | 18 |
+
+Both clear the Module 3 acceptance floor (≥150 events, ≥12 quarters) on
+their own. Nonstop restriction produces **more** usable events, not fewer
+— the likely mechanism: under the baseline population, an entrant often
+already has *some* presence on a route via connecting/interline service
+before ever adding nonstop service, so the "zero passengers in the 4
+preceding quarters" condition fails more often; nonstop-only measures a
+narrower, more cleanly delineated product, so "entry" reads as a sharper,
+more frequent transition. Not yet hand-validated against real route
+history (that's the Module 3 human gate) — flagged as a hypothesis for the
+mechanism, not confirmed.
+
+**(b) Not-yet-treated control group — real Callaway-Sant'Anna practice,
+but doesn't fix the problem this was proposed to fix.** Computed pool size
+per cohort quarter, baseline and nonstop populations:
+
+| | Baseline | Nonstop |
+|---|---|---|
+| Total distinct routes | 112,643 | 15,788 |
+| Ever-treated routes (≥1 raw qualifying entry, any entrant) | 274 | 481 |
+| Never-treated pool | 112,369 | 15,307 |
+| Not-yet-treated pool, earliest cohort (2016 Q1) | 112,642 | 15,783 |
+| Not-yet-treated pool, latest cohort (2024 Q2) | 112,371 | 15,320 |
+
+The pool barely moves across cohorts (0.24% shrinkage baseline, 0.29%
+nonstop) — because ever-treated routes are such a tiny share of all routes
+(0.24%–3%) that "future cohorts becoming unavailable as controls" is not
+actually a binding constraint here, regardless of which comparison-group
+definition is used. **This means not-yet-treated does not address the
+actual finding that motivated this whole item** — the never-treated pool's
+*composition* (structurally different, worse-measured routes), not its
+*size*. Adding a few hundred future-cohort routes to a 100K+-route pool
+doesn't meaningfully change what that pool looks like. Not-yet-treated
+remains good general C&S practice and is compatible with either design —
+just not, on its own, a fix for the differential-retention problem.
+
+**Also found, not asked for:** ~8–12% of routes with any raw qualifying
+entry see entry from *more than one* distinct designated carrier over the
+window (23/274 baseline, 60/481 nonstop) — consistent with the build
+plan's `fct_entry_events` grain already being (route, entrant_carrier),
+not route alone, so this is handled by the schema as designed, not a new
+problem — flagged here so it isn't a surprise when Module 3 is actually
+built.
+
+**Recommendation given the numbers (decision still the user's):** (a)
+looks like a clean, strict improvement — solves the measurement-quality
+problem outright and increases usable entry events. (b) is worth keeping
+as a Callaway-Sant'Anna estimation detail regardless, but doesn't by
+itself resolve item 2's original finding.
+
+### Item 3 — ±5% BTS published-record-count criterion: waived, replaced
+
+See amendment log above (2026-08-10, Module 1). Summary: no BTS-published
+reference exists (confirmed on a second, deeper search); replaced for
+T-100 with a FRED `ENPLANE` cross-check, empirically validated at
+0.860–0.902 across 28 spot-checked months, run against all 136 landed
+months with 7 flags (all COVID, all explainable, ratio moving toward 1.0
+as international collapsed faster than domestic). DB1B/OTP remain covered
+only by the existing row-count anomaly check — no equivalent external
+reference exists for either.
+
+### Item 4 — stale "reporting lag" text corrected in place
+
+The "Historical pull — status at time of writing" section (2026-08-06,
+~line 555) still read "real reporting lag of about a year" after the
+amendment log had already corrected that characterization elsewhere in
+this same file. Struck through in place with a dated note pointing to the
+amendment log, rather than silently rewritten — the point of a progress
+log is to show what was believed when, not just the final answer. Swept
+the rest of the file for other unqualified references to the old $20 fare
+floor and the original 8/8 event-study window: none found — every
+remaining mention is already correctly framed as historical ("before",
+"originally", "(was $20)").
+
+### Item 5 — carried-over items
+
+**Sample-derived number sweep.** Two known movers already corrected in
+the 2026-08-09 final-numbers section (2→190 passengers-exceed-seats rows,
+22.50%→24.26% CLASS='F' drop rate). Swept for more:
+
+| Figure | 1-month/partial sample | Full data | Moved? |
+|---|---|---|---|
+| T-100 CLASS breakdown | F 77.50% / L 10.51% / G 10.42% / P 1.56% | F 75.74% / L 12.20% / G 9.31% / P 2.76% | Yes, a few points each — not large, direction of the filtering decision unchanged |
+| T-100 blank `UNIQUE_CARRIER` (overall) | 48/29,825 (0.16%) | 209/4,439,677 (0.0047%) | Yes, much lower at scale — but see the real bug below, found while checking this |
+| `tk_carrier` accepted_values (90 codes) | Documented as "derived from complete data" | Re-verified today: **still exactly 90** on the actual pipeline output (`stg_db1b_market`, single-carrier + fare-bounds filtered) | **No** — confirmed stable, not stale |
+
+**tk_carrier side-finding, informational, not a bug:** raw single-carrier
+DB1B Market (before fare-bounds filtering) actually contains 92 distinct
+`TkCarrier` codes, not 90 — two more: `'--'` (43,038 rows) and `'LW'` (1
+row). Investigated rather than just noted: **every single one of these 43,039
+rows has `MktFare = $0.00` exactly**, so all are already removed by the
+existing $50 fare floor before the `accepted_values` test (which runs on
+`stg_db1b_market`'s final output) ever sees them — confirmed by running
+`dbt build --select stg_db1b_market` directly: 0 errors, exactly 90
+distinct codes, as documented. Doesn't change any current pipeline output
+or invalidate the "0 error" status. Flagged because `'--'` as a carrier
+code on a $0 fare is a mildly interesting BTS data-quality pattern in its
+own right (spread fairly evenly 2015–2025, not a one-time glitch) — not
+acted on further.
+
+**Real bug found via the sweep, not the sweep's original target:**
+`stg_t100_segment.sql`'s comment claimed the `CLASS='F'` filter removes
+100% of blank-`UNIQUE_CARRIER` rows "as a byproduct" — false at full scale
+(51/3,362,519 rows). See the amendment log entry above (2026-08-10, Module
+2) for the fix (`coalesce(UNIQUE_CARRIER, CARRIER)`) and why the existing
+`not_null` test never caught it (empty string, not `NULL`).
+
+**Cross-file schema fingerprint check — implemented.**
+`src/ingest/to_parquet.py::schema_fingerprint()` hashes the ordered
+(column name, logical dtype) pairs read back from the actual on-disk
+Parquet file (deliberately not the in-memory DataFrame that wrote it —
+that distinction is exactly what the original T-100 incident was about).
+Logged into a new `schema_fingerprint` column in `ingestion_audit.csv`
+(`AUDIT_FIELDS` updated; existing 358-row audit log backed up to
+`ingestion_audit_pre_fingerprint_2026-08-10.csv.bak` and migrated in place
+— local file reads only, zero new network requests, same precedent as the
+2026-08-06 `AUDIT_FIELDS` change). New check,
+`src/ingest/audit_schema_fingerprint.py`, asserts every period for a
+dataset shares one fingerprint and reports the outliers if not.
+
+**A false positive caught and fixed before it shipped, not after:** the
+first version hashed the raw PyArrow physical type, which includes
+dictionary index width (int8 vs int16). Running it against the real audit
+log immediately flagged 18 T-100 months as schema outliers — investigated
+before reporting it as a finding, and it wasn't the original bug class at
+all: all 19 columns present and in the same order in both the "majority"
+and "flagged" files, the only difference was `AIRCRAFT_TYPE`'s dictionary
+index width, which PyArrow picks per-file based on that file's own
+category cardinality (more distinct aircraft types that month → wider
+index). Confirmed harmless directly: DuckDB reads a glob mixing both index
+widths with zero error, and `dbt build` already passes on it. Fixed by
+collapsing dictionary types to their logical value type before hashing
+(`_logical_type()`), with a regression test
+(`test_fingerprint_ignores_dictionary_index_width`) built directly from
+this incident. Re-run after the fix: **0 mismatches across all 4 datasets,
+357 fingerprinted periods** — confirms the 2026-08-07 T-100 regeneration
+fix genuinely worked, and the check itself is now a real, low-noise
+regression guard rather than one that would cry wolf on every T-100 file.
+
+**T-100 latest-month probe — fixed.** `download_all.py` used to reuse
+`probe_latest_otp_month()`'s result for T-100 too (the "T100 lag tracks
+OTP closely" comment) — wrong by exactly one month in practice
+(2026-08-07 incident: BTS said "No data available for May 2026" while
+OTP's latest was already May). New `probe_t100_available()` /
+`probe_latest_t100_month()` in `bts_client.py`/`download_all.py` query
+T-100's own on-demand endpoint directly, walking backward from today
+(cheap: T-100's lag is a handful of months, so this is a handful of
+requests, not ~140 forward probes against a heavier GET+POST endpoint like
+a full walk-forward would be). Detects BTS's own "No data available"
+response text (confirmed live, exact string) as a distinct, expected
+`T100NotYetPublished` outcome — not retried (it's not transient), logged
+in the audit CSV as `status=not_published` rather than `error` so it
+doesn't read as alarming. **Verified live against the real site right
+now**: T-100's true latest available month is **2026-04**; OTP's is
+**2026-05** — the exact one-month gap this fix exists to stop
+misdetecting as a failure.
+
+**Aircraft-churn diagnostic — run, conclusion is "no" (not a reason to
+demote SEATS-based outcomes).** Per (carrier, route, month) on the
+`CLASS='F'` population: distinct aircraft types and share of departures on
+the non-modal type. Churn is real and widespread overall (45.79% of
+carrier-route-months involve more than one aircraft type), but it is
+**higher for legacy carriers than for designated LCC entrants**, not
+lower: avg 2.739 distinct types / 0.216 non-modal share (AA/DL/UA) vs.
+1.920 / 0.179 (the 7 entrants). UA alone is the highest-churn carrier in
+the whole comparison (3.5 types, 0.318 share) — well above any LCC
+entrant. Smaller/newer ULCCs (G4, MX, SY) run the most homogeneous fleets
+of anyone compared (types ~1.2–1.4, share ~0.03–0.10).
+
+Directly checked against the 190 flagged `PASSENGERS > SEATS` rows found
+at full scale: their average churn (1.63 types, 0.097 non-modal share) is
+**below** the population average (1.80, 0.131), and 83% (158/190) come
+from carriers that are neither a designated entrant nor AA/DL/UA — small
+regional/commuter codes (9X, C5, 2NQ, M5, LF, GV, 8V, ...). **This
+directly refutes the 2026-08-09 speculation** ("most likely a mid-month
+aircraft/configuration swap") — the flagged rows are not the high-churn
+ones. The real cause of those 190 rows is still not identified; corrected
+here rather than left standing as an unconfirmed guess.
+
+**Conclusion on the question actually asked** (does SEATS error
+concentrate in entrant carriers, biasing a treatment-relevant variable):
+no — if anything the opposite, since churn is higher among the legacy
+incumbents whose fare/capacity *response* is the actual outcome being
+measured, not lower. Per the original instruction's own conditional
+framing, this does not support demoting seat-based capacity/load-factor to
+secondary outcomes. General aircraft-mix churn (46% of carrier-route-
+months) is still worth one line in the README limitations section as a
+capacity-precision caveat — added — but it is not a differential
+treatment-vs-control measurement problem the way the single-carrier filter
+was.
+
+### Item 6 — deferred, unchanged
+
+No intermediate or mart models built — item 2's decision (nonstop
+restriction) changes the intended grain of `int_route_quarter_capacity`
+and friends, so building them now would mean redoing them once that's
+decided. Streaming Parquet refactor and BigQuery `sources.yml` remain
+deferred, per instruction. GCP and the Census API key are still pending
+from the user.

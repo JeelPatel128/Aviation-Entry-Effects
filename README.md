@@ -144,3 +144,14 @@ in the pipeline. The load-bearing ones:
   (confirmed directly, not assumed — the keyless endpoint returns
   `X-DataWebAPI-KeyError: 1`); BEA (GDP) needs one too. Blocked on the
   user obtaining and providing these.
+- **T-100 `SEATS`/capacity figures carry real aircraft-mix noise.** 45.79%
+  of carrier-route-months in the landed data involve more than one
+  distinct aircraft type (measured, `PROGRESS.md` 2026-08-10). Checked
+  specifically for whether this concentrates in designated LCC entrants
+  (which would differentially mismeasure a treatment-relevant variable) —
+  it does not: legacy carriers (AA/DL/UA) show *more* churn than entrants
+  (avg 2.74 vs. 1.92 distinct types), and the 190 `PASSENGERS > SEATS`
+  rows found at full scale have below-average churn and are 83%
+  concentrated in small regional carriers outside both groups. Not a
+  reason to demote seat-based capacity/load-factor to secondary outcomes
+  — fares and passengers (ticket-derived) are unaffected either way.

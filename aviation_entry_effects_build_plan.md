@@ -68,7 +68,13 @@ Designated entrants: Southwest (WN), Spirit (NK), Frontier (F9), Allegiant (G4),
 
 **Acceptance criteria**
 - Every expected quarter present, no gaps
-- Row counts within 5% of BTS published record counts
+- ~~Row counts within 5% of BTS published record counts~~ **waived
+  2026-08-10** (see `PROGRESS.md`): no such reference is published by BTS
+  for DB1B, T-100, or OTP — confirmed on a second, deeper search. Replaced
+  with the row-count anomaly check below (all four datasets) plus, for
+  T-100 specifically, a cross-check against FRED's `ENPLANE` series
+  (`src/ingest/audit_vs_fred_enplanements.py`), the same BTS-sourced
+  aggregate that underlies BTS's own monthly traffic press releases.
 - Zero rows with null origin, destination, or carrier **in the staging layer
   output**. Raw layer preserves source exactly; any discrepancy between raw
   and source is logged in the ingestion audit with a documented cause.
