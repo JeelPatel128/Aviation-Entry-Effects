@@ -16,6 +16,16 @@
   flagged as an alternative to the CLASS filter but never implemented,
   since the CLASS filter alone looked sufficient on the smoke-test sample.
   See PROGRESS.md for the full-scale finding.
+
+  Also found in the same investigation, same 51 rows exactly: REGION is
+  blank too (both fields are blank on precisely the same rows -- BTS's own
+  carrier-master lookup is missing for these small operators, not two
+  independent gaps). Unlike UNIQUE_CARRIER, there is no fallback column in
+  this file to coalesce REGION from, so it's left NULL (via nullif) rather
+  than silently left as a misleading empty string, and tested at
+  severity:warn (schema.yml) since there's no data-driven fix available --
+  flagged, not hidden, per this project's standard for a real but
+  unfixable-from-this-data anomaly.
 #}
 
 with source as (
@@ -39,7 +49,7 @@ with source as (
         AIRCRAFT_TYPE         as aircraft_type,
         AIRCRAFT_GROUP        as aircraft_group,
         AIRCRAFT_CONFIG       as aircraft_config,
-        REGION                as region
+        nullif(REGION, '')    as region
     from {{ raw_source('t100_segment') }}
 
 ),

@@ -14,9 +14,9 @@ models:
           - unique
           - not_null
       - name: origin
-        tests: [not_null]
+        tests: [not_null, not_blank]
       - name: dest
-        tests: [not_null]
+        tests: [not_null, not_blank]
       - name: year
         tests: [not_null]
       - name: quarter
@@ -24,6 +24,7 @@ models:
       - name: tk_carrier
         tests:
           - not_null
+          - not_blank
           - accepted_values:
               # Derived from the actual (complete, all 42 quarters) data --
               # `select distinct tk_carrier from stg_db1b_market`, verified
@@ -40,7 +41,7 @@ models:
               arguments:
                 values: ['3M','4B','7H','9K','9W','9X','AA','AC','AD','AF','AM','AN','AS','AT','AV','AY','AZ','B6','BA','BB','BR','C5','CA','CM','CX','CZ','DL','EI','EK','ET','EV','EY','F9','FI','FJ','G3','G4','HA','IB','JL','K5','KE','KG','KL','KQ','KS','LA','LF','LH','LX','LY','MQ','MW','MX','NH','NK','NZ','OK','OO','OS','OZ','PR','QF','QR','QX','RJ','S5','SK','SN','SQ','SU','SY','TK','TN','TP','UA','US','VA','VC','VS','VX','WN','WP','WS','X4','XP','YV','YX','ZK','ZW']
       - name: op_carrier
-        tests: [not_null]
+        tests: [not_null, not_blank]
       - name: mkt_fare
         description: Nominal fare, single-carrier itineraries only, floor/ceiling applied.
         tests: [not_null]
@@ -67,9 +68,16 @@ models:
       - name: seq_num
         tests: [not_null]
       - name: origin
-        tests: [not_null]
+        tests: [not_null, not_blank]
       - name: dest
-        tests: [not_null]
+        tests: [not_null, not_blank]
+      - name: tk_carrier
+        tests: [not_null, not_blank]
+      - name: op_carrier
+        tests: [not_null, not_blank]
+      # is_break intentionally has no not_blank test: it's a boolean derived
+      # from Break in ('', 'X'), so blank/NULL isn't a possible outcome for
+      # it the way it would be for a raw passthrough -- see model docstring.
     tests:
       - dbt_utils.unique_combination_of_columns:
           combination_of_columns: [mkt_id, seq_num]
@@ -91,15 +99,37 @@ models:
           # CLASS='F' rows (found 2026-08-10, full-scale sweep -- the
           # 1-month smoke test happened to have zero F-class blanks, so
           # this slipped through a "0 error" dbt build). Fixed upstream via
-          # coalesce(nullif(UNIQUE_CARRIER,''), CARRIER); this test is the
-          # regression guard so an empty-string blank can't pass silently
-          # again the way it did before.
-          - dbt_utils.expression_is_true:
-              arguments: {expression: "!= ''"}
+          # coalesce(nullif(UNIQUE_CARRIER,''), CARRIER); not_blank (the
+          # new generic test, same incident) is the regression guard so an
+          # empty-string blank can't pass silently again the way it did
+          # before -- replaces the one-off expression_is_true this column
+          # used before the generic test existed.
+          - not_blank
+      - name: carrier
+        tests: [not_null, not_blank]
+      - name: region
+        tests:
+          - not_blank:
+              config:
+                severity: warn
+                # Same 51 rows as unique_carrier, same root cause (BTS's
+                # own carrier-master lookup missing for these small
+                # operators) -- but unlike unique_carrier, there is no
+                # fallback column in this file to coalesce region from.
+                # Left NULL upstream rather than a misleading empty
+                # string; warn rather than error since there's no
+                # data-driven fix available to demand. See PROGRESS.md,
+                # 2026-08-10.
+      - name: aircraft_type
+        tests: [not_blank]
+      - name: aircraft_group
+        tests: [not_blank]
+      - name: aircraft_config
+        tests: [not_blank]
       - name: origin
-        tests: [not_null]
+        tests: [not_null, not_blank]
       - name: dest
-        tests: [not_null]
+        tests: [not_null, not_blank]
       - name: seats
         tests: [not_null]
       - name: passengers
@@ -147,10 +177,17 @@ models:
       something false.
     columns:
       - name: origin
-        tests: [not_null]
+        tests: [not_null, not_blank]
       - name: dest
-        tests: [not_null]
+        tests: [not_null, not_blank]
       - name: reporting_airline
-        tests: [not_null]
+        tests: [not_null, not_blank]
       - name: flight_date
         tests: [not_null]
+      # cancellation_code deliberately has no not_blank test: confirmed
+      # 2026-08-10 to be blank on exactly the 71,553,362 non-cancelled
+      # rows and populated on exactly the 1,408,479 cancelled rows (a
+      # perfect 1:1 correlation with the cancelled flag) -- blank is the
+      # correct value there, not a gap. Testing it not_blank would assert
+      # something false, the same class of mistake this project already
+      # avoids elsewhere (see this model's uniqueness-test note above).

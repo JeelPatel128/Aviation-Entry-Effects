@@ -5,9 +5,16 @@
   CPI deflation, metro collapse) apply to Coupon specifically -- those are
   about the fare outcome, which lives in Market. Deriving the actual
   nonstop/connecting flag from Coupons/SeqNum is intermediate-layer logic
-  (int_route_quarter_capacity.sql in the build plan's model list), not
-  staging, and intermediate models are explicitly out of scope for this
-  pass. This model is a thin standardize-and-flag layer.
+  (int_nonstop_markets.sql), not staging. This model is a thin
+  standardize-and-flag layer.
+
+  Break (BTS: "Trip Break Code") found blank on 33.83% of rows during the
+  2026-08-10 empty-string sweep -- investigated before assuming it was a
+  bug, and it isn't one: the only non-blank value observed anywhere in the
+  landed data is 'X'. This is a binary flag encoded as present/absent, the
+  same convention as BTS's own Gateway Indicator field, not a missing-data
+  gap. Exposed as an explicit boolean (is_break) instead of a raw,
+  ambiguous blank-or-'X' string.
 #}
 
 with source as (
@@ -24,7 +31,7 @@ with source as (
         OpCarrier   as op_carrier,
         Passengers  as passengers,
         CouponType  as coupon_type,
-        Break       as break_flag,
+        (Break = 'X') as is_break,
         Distance    as distance,
         ItinGeoType as itin_geo_type,
         CouponGeoType as coupon_geo_type
