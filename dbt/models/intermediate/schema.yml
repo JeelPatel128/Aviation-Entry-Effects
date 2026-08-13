@@ -1,0 +1,63 @@
+version: 2
+
+models:
+  - name: int_nonstop_markets
+    description: >
+      Nonstop flag per MktID, derived from Coupon segment counts. See
+      model docstring for the 2026-08-10 cross-validation against
+      Market's own MktCoupons field (100% agreement).
+    columns:
+      - name: mkt_id
+        tests: [unique, not_null]
+      - name: is_nonstop
+        tests: [not_null]
+
+  - name: int_route_characteristics
+    description: >
+      Static per-route matching covariates for Module 3 (distance decile,
+      hub status, Census region), nonstop-restricted.
+    columns:
+      - name: origin_metro
+        tests: [not_null, not_blank]
+      - name: dest_metro
+        tests: [not_null, not_blank]
+      - name: distance_decile
+        tests: [not_null]
+    tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments: {combination_of_columns: [origin_metro, dest_metro]}
+
+  - name: int_carrier_presence
+    description: >
+      Carrier passenger presence per route-quarter, nonstop-restricted, no
+      fare-bounds filter (entry detection input, not a fare outcome).
+    columns:
+      - name: origin_metro
+        tests: [not_null, not_blank]
+      - name: dest_metro
+        tests: [not_null, not_blank]
+      - name: carrier
+        tests: [not_null, not_blank]
+      - name: passengers
+        tests: [not_null]
+    tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments: {combination_of_columns: [origin_metro, dest_metro, carrier, year, quarter]}
+
+  - name: int_route_quarter_fares
+    description: >
+      Nonstop-restricted fare outcome, route-carrier-quarter grain (the
+      2026-08-10 narrower research question: LCC nonstop entry effects on
+      incumbent nonstop fares).
+    columns:
+      - name: origin_metro
+        tests: [not_null, not_blank]
+      - name: dest_metro
+        tests: [not_null, not_blank]
+      - name: carrier
+        tests: [not_null, not_blank]
+      - name: avg_fare_real_2015q1
+        tests: [not_null]
+    tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments: {combination_of_columns: [origin_metro, dest_metro, carrier, year, quarter]}

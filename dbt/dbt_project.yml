@@ -35,3 +35,10 @@ models:
   aviation_entry_effects:
     staging:
       +materialized: view
+    intermediate:
+      # Aggregated down to route/route-carrier-quarter grain (thousands to
+      # low millions of rows, not hundreds of millions) -- table beats view
+      # here since fct_entry_events' window functions scan these repeatedly.
+      +materialized: table
+    marts:
+      +materialized: table
