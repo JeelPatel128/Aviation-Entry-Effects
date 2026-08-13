@@ -4,6 +4,21 @@
 
 Research question: when a low-cost carrier enters a route, how much do incumbent fares fall, how long does the effect last, and which routes are most exposed?
 
+> **Narrowed 2026-08-10** (see `PROGRESS.md` amendment log, "Module 3/4,
+> adopted nonstop-only as the analysis sample"): the actual question this
+> build plan now answers is **when a low-cost carrier starts flying a
+> route *nonstop*, how much do incumbent *nonstop* fares fall** — not
+> entry effects on fares in general. On the original (nonstop +
+> connecting) sample, "zero LCC passengers then LCC passengers appear"
+> often reflected a routing/connection change rather than the carrier
+> actually starting nonstop competitive service on that O&D; some of the
+> detected "entries" under the original definition were not competitive
+> entry at all. Restricting to nonstop markets doesn't just improve
+> measurement quality (it does that too — see the amendment log), it
+> corrects what the treatment variable *means*. Every module below should
+> be read against this narrower question from here on, not the original
+> broader one.
+
 Decision output: for a given route and entry scenario, defend or concede, with an uncertainty band.
 
 ---
@@ -31,6 +46,12 @@ Decision output: for a given route and entry scenario, defend or concede, with a
 
 **Unit of analysis.** Directional route-quarter at the carrier level for fares (origin, destination, carrier, year, quarter). Aggregate to market-quarter for the market-level outcomes.
 
+> **Amended 2026-08-10**: "route" means a nonstop O&D market specifically
+> (see the research-question note above). Nonstop determined from DB1B
+> Coupon (exactly one coupon per MktID), cross-validated against Market's
+> own `MktCoupons` field first — 100% agreement across all 272,289,762
+> rows. `int_nonstop_markets.sql`.
+
 **Treatment definition.** This is the most important choice in the project and the one you will be questioned on. Proposed rule:
 
 > A route is *treated* in quarter T if a designated LCC/ULCC carries zero passengers on that route for the four quarters preceding T, and at least 500 sampled passengers in T and in T+1.
@@ -41,8 +62,20 @@ Designated entrants: Southwest (WN), Spirit (NK), Frontier (F9), Allegiant (G4),
 
 **Never-treated control pool.** Routes with no LCC presence at any point in the window. This pool shrinks over time, which is itself a finding worth mentioning.
 
+> **Amended 2026-08-10**: comparison group is **not-yet-treated**
+> (Callaway and Sant'Anna's native support for it), not strictly
+> never-treated — standard C&S practice, kept regardless of the nonstop
+> decision. Measured (PROGRESS.md, prior round): the pool barely shrinks
+> across cohorts either way (~0.25%, earliest to latest cohort) because
+> ever-treated routes are such a tiny share of all routes — not-yet-treated
+> doesn't meaningfully change pool *size*, it's adopted on its estimation-
+> practice merits, not as a fix for anything. The composition problem the
+> "shrinks over time" language above was originally worried about is
+> addressed by the nonstop restriction (see research-question note),
+> not by this.
+
 **Outcome variables.**
-- Primary: incumbent average one-way fare (real dollars, CPI-adjusted to a fixed base quarter)
+- Primary: incumbent average one-way **nonstop** fare (real dollars, CPI-adjusted to a fixed base quarter) — amended 2026-08-10, see research-question note above
 - Secondary: incumbent passenger volume, incumbent seats, route-level HHI, load factor
 
 ---

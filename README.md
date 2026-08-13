@@ -1,8 +1,24 @@
 # Competitive Entry Effects in US Domestic Aviation
 
-Research question: when a low-cost carrier enters a route, how much do
-incumbent fares fall, how long does the effect last, and which routes are
-most exposed? See `aviation_entry_effects_build_plan.md` for full scope and
+Research question: when a low-cost carrier starts flying a route
+**nonstop**, how much do incumbent **nonstop** fares fall, how long does
+the effect last, and which routes are most exposed?
+
+**Narrowed 2026-08-10** from the original, broader framing ("when a
+low-cost carrier enters a route"). The analysis sample is restricted to
+nonstop O&D markets — see `PROGRESS.md`'s amendment log for the full
+reasoning, but in short: on the full (nonstop + connecting) sample, an
+LCC can already show passengers on a market through connecting itineraries
+without ever flying it nonstop, so "zero LCC passengers, then LCC
+passengers appear" often reflected a routing change rather than the
+carrier actually starting competitive nonstop service on that O&D. This is
+a narrower, more precisely defined question than the original — it is
+about nonstop entry and nonstop fares specifically, not entry effects on
+fares in general. Any summary of this project should say so; "entry
+effects on fares" without qualification is no longer an accurate
+description of what's being measured.
+
+See `aviation_entry_effects_build_plan.md` for full scope and
 `PROGRESS.md` for build status, design decisions, and their reasoning.
 
 ## Setup
@@ -150,8 +166,15 @@ in the pipeline. The load-bearing ones:
   specifically for whether this concentrates in designated LCC entrants
   (which would differentially mismeasure a treatment-relevant variable) —
   it does not: legacy carriers (AA/DL/UA) show *more* churn than entrants
-  (avg 2.74 vs. 1.92 distinct types), and the 190 `PASSENGERS > SEATS`
-  rows found at full scale have below-average churn and are 83%
-  concentrated in small regional carriers outside both groups. Not a
-  reason to demote seat-based capacity/load-factor to secondary outcomes
-  — fares and passengers (ticket-derived) are unaffected either way.
+  (avg 2.74 vs. 1.92 distinct types). Not a reason to demote seat-based
+  capacity/load-factor to secondary outcomes — fares and passengers
+  (ticket-derived) are unaffected either way.
+- **190 T-100 `PASSENGERS > SEATS` rows (0.0057% of 3,362,519): cause
+  unknown.** An earlier guess ("most likely a mid-month
+  aircraft/configuration swap") was tested directly via the aircraft-churn
+  diagnostic above and refuted — these 190 rows have *below*-average
+  aircraft churn, not above, and 83% come from small regional carriers
+  outside both the LCC-entrant and legacy comparison groups. No cause is
+  confirmed. Kept at `warn` severity — the magnitude doesn't warrant
+  further investigation, but "unknown" is the accurate word, not the
+  refuted guess.

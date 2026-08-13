@@ -8,9 +8,9 @@ This file is the memory across context resets. Trust it over recollection.
 | # | Module | Status |
 |---|---|---|
 | 1 | Data acquisition and landing | Local ingestion complete (357/358 periods; 1 genuinely not-yet-published). ±5% published-record-count criterion waived and replaced 2026-08-10 (see amendment log) — that blocker is resolved. BigQuery load still blocked on GCP — not PASSED yet. |
-| 2 | dbt modeling layer | Staging complete on DuckDB dev target, `dbt build` green (36 pass / 3 warn / 0 error) — includes a 2026-08-10 fix to `stg_t100_segment` (blank `UNIQUE_CARRIER` at full scale, see amendment log). Intermediate/mart layers not started — blocked on the item-2 nonstop-restriction design decision (2026-08-10, pending), not just on review. BigQuery cutover blocked on GCP. |
-| 3 | Entry event construction | NOT_STARTED |
-| 4 | Causal estimation | NOT_STARTED |
+| 2 | dbt modeling layer | Staging + intermediate + marts (nonstop-restricted, per the 2026-08-10 decision) all green (`dbt build`: 102 pass / 4 warn / 0 error, 106 tests). Includes the `stg_t100_segment` fix and the full empty-string sweep (2026-08-10, see amendment log). BigQuery cutover still blocked on GCP. |
+| 3 | Entry event construction | IN_PROGRESS — `fct_entry_events` built and tested (371 clean-cohort events, 18 distinct entry quarters), matching + covariate balance run, entry-distribution investigated (found and flagged an unresolved sustention issue, see below). **Stopped at the human gate** — 15-event hand-validation sample presented, awaiting the user's check before proceeding. |
+| 4 | Causal estimation | NOT_STARTED — explicitly not started per instruction; blocked on Module 3's human gate. |
 | 5 | LLM extraction and eval | NOT_STARTED |
 | 6 | Decision layer (Streamlit) | NOT_STARTED |
 | 7 | Write-up and repo | NOT_STARTED |
@@ -239,6 +239,129 @@ instruction) — re-verifying the 1-month T-100 `CLASS` breakdown against
 full data surfaced this rather than being found looking for it directly.
 **Edited in:** `dbt/models/staging/stg_t100_segment.sql`,
 `dbt/models/staging/schema.yml`, this file.
+
+### 2026-08-10 — Module 3/4, adopted nonstop-only as the analysis sample; not-yet-treated kept but not credited as the fix
+
+**Before:** treatment definition and never-treated control pool were
+evaluated across all itinerary types (nonstop + connecting) — a route was
+"treated" if a designated entrant's *market-level* passenger presence
+(any itinerary type) went from zero to 500+.
+
+**After:** restricted to nonstop O&D markets. Two independent design
+options were evaluated with real numbers before choosing (see PROGRESS.md,
+prior round, for the full comparison): (a) nonstop-only restriction, and
+(b) switching the comparison group to not-yet-treated. **(a) adopted, (b)
+kept but demoted** — not-yet-treated is retained as standard Callaway and
+Sant'Anna practice, but it does not address the problem that motivated
+this decision (measured: the not-yet-treated pool barely shrinks across
+cohorts, ~0.25% earliest to latest, because ever-treated routes are such
+a tiny share of all routes — pool composition, not size, was always the
+issue, and (b) doesn't touch composition).
+
+**Why — the reasoning that matters more than the retention numbers:**
+Nonstop restriction was justified in the prior round mainly by measurement
+quality (100% single-carrier retention vs. an 85.83%/40.72% differential
+split). That's real, but it understates the case. The actual reason is
+that nonstop restriction changes what the treatment variable **means**.
+On the all-itinerary-type sample, an entrant can already show passengers
+on a market through *connecting* traffic without ever flying it nonstop —
+so the treatment rule's "zero passengers for 4 preceding quarters" clause
+frequently failed to hold even where genuine nonstop entry was about to
+happen (prior connecting presence disqualified it), and conversely, some
+detected "entries" were markets where an entrant's *routing changed*
+(e.g. a connection was rerouted through a different hub, or interline
+traffic shifted) rather than the carrier actually starting nonstop service
+on that specific O&D. Nonstop restriction doesn't just clean up
+measurement noise, it corrects the definition: from "LCC traffic appeared
+on this market by any itinerary type" to "an LCC started flying this
+route nonstop" — the second is the actual research question, the first
+was a proxy for it that leaked non-entry routing changes into the
+treatment group.
+
+**The event-count reversal, explained by the same mechanism:** clean
+(4/4-window) entry events rose from 171 to 371 while route-quarters *fell*
+80% (1,313,460 → 262,755) under the nonstop restriction. This is not a
+statistical artifact of a smaller denominator — it's the mechanism above
+operating directly: on the all-itinerary-type sample, many routes an
+entrant would eventually fly nonstop already show *some* connecting
+presence in the "should be zero" pre-period, so the rule never fires;
+under nonstop restriction, that same route can have zero nonstop presence
+right up until the entrant actually starts nonstop service, so the
+zero-then-500 transition is real and detectable. Nonstop restriction
+finds *more* genuine entries because it stops requiring an entrant to have
+had zero presence *of any kind*, only zero *nonstop* presence — a
+materially easier and more correct bar for what "this carrier wasn't
+flying this route yet" should mean.
+
+**Consequence for the research question, made explicit now, not at
+write-up time:** the project now measures LCC *nonstop* entry effects on
+incumbent *nonstop* fares, not entry effects on fares generally. This is
+narrower and more defensible than the original framing. README and build
+plan reworded accordingly — see both.
+
+**Caveat found while building Module 3 on this decision, not yet
+resolved:** a real share of the 371 clean-cohort events do not sustain
+even minimal presence beyond T+1 — 38.0% are back below 500 passengers by
+T+2, and 27.8% stay below 500 at T+2, T+3, *and* T+4. Consistent with
+(some share of) detected events being seasonal/pulse service rather than
+lasting competitive entry, since the treatment rule as specified only
+checks T and T+1. This is flagged for the human gate (Module 3 entry-
+event validation), not fixed unilaterally — tuning the rule before
+validation is the exact mistake the operating instructions warn against.
+See the Module 3 section below for the full investigation.
+
+**Triggered by:** direct user instruction, after independently identifying
+that the retention-quality framing from the prior round understated the
+actual reason to prefer nonstop restriction.
+**Edited in:** `aviation_entry_effects_build_plan.md` (research question,
+Unit of analysis, Never-treated control pool, Outcome variables), `README.md`
+(research question), this file. Implementation:
+`dbt/models/intermediate/int_nonstop_markets.sql`,
+`int_route_characteristics.sql`, `int_carrier_presence.sql`,
+`int_route_quarter_fares.sql`, `dbt/models/marts/fct_entry_events.sql`,
+`dbt/seeds/seed_state_census_region.csv`.
+
+### 2026-08-10 — empty-string-as-value sweep across all staging models
+
+**Before:** only `stg_t100_segment.unique_carrier` had been checked for
+empty-string blanks (the incident that started this). Every other
+text-typed column across all four staging models relied on `not_null`
+alone, untested for the same class of gap.
+
+**After:** swept all 30 text-typed columns across `stg_db1b_market`,
+`stg_db1b_coupon`, `stg_t100_segment`, and `stg_otp` for NULL vs. empty
+string vs. whitespace-only, on the full landed raw data. Found:
+- `t100_segment.REGION`: blank on the *same* 51 `CLASS='F'` rows as the
+  already-fixed `UNIQUE_CARRIER` bug (same root cause — BTS's carrier-
+  master lookup missing for these small operators). No fallback column
+  exists to coalesce from, unlike `UNIQUE_CARRIER`/`CARRIER` — left `NULL`
+  via `nullif` instead of a misleading empty string, tested at
+  `severity: warn` since there's no data-driven fix available to demand.
+- `db1b_coupon.Break`: 33.83% blank — investigated, not a bug. Only
+  non-blank value observed anywhere is `'X'`; a binary flag encoded as
+  present/absent (the same convention as BTS's own Gateway Indicator
+  field), not a missing-data gap. Exposed as an explicit boolean
+  (`is_break`) instead of a raw ambiguous blank-or-`'X'` string.
+- `otp.CancellationCode`: 98.07% blank — investigated, not a bug.
+  Confirmed a perfect 1:1 correlation with the `Cancelled` flag (blank
+  iff not cancelled). Left untested for blankness deliberately — asserting
+  `not_blank` there would assert something false.
+- All other 26 columns checked: zero blanks, confirmed clean.
+
+New generic dbt test `not_blank` (`dbt/macros/not_blank.sql`, fails on
+NULL, empty string, or whitespace-only) applied to every key identifying/
+carrier text column across all four staging models (not just the ones
+found broken) — a forward-looking regression guard, not just a fix for
+what's broken today, so `not_null` alone is never relied on again for a
+text column that could plausibly go blank.
+
+**Why:** the `UNIQUE_CARRIER` bug passed a "0 error" `dbt build` for
+weeks because `not_null` tests `IS NULL`, not `= ''` — a class of gap,
+not a one-off. Direct user instruction to sweep systematically rather
+than treat the one instance as isolated.
+**Edited in:** `dbt/macros/not_blank.sql` (new),
+`dbt/models/staging/schema.yml`, `dbt/models/staging/stg_t100_segment.sql`,
+`dbt/models/staging/stg_db1b_coupon.sql`, this file.
 
 ---
 
@@ -1313,11 +1436,14 @@ both are logged as corrections, not silently swapped in:
    (0.0057% of 3,362,519), spread across 36 carriers including several of
    this study's own designated entrants, with a real tail up to 276
    passengers over seats on some rows — not the tidy small-carrier quirk
-   the sample implied. No single clean explanation confirmed; most likely
-   a mid-month aircraft/configuration swap not captured by the single
-   monthly `SEATS` figure. Still kept at `warn` (0.0057% of rows), but the
-   test's inline documentation was corrected rather than left describing
-   the sample-based story once the real one was known.
+   the sample implied. **Cause unknown** — kept at `warn` (0.0057% of
+   rows, no further investigation warranted at this magnitude), but see
+   the 2026-08-10 aircraft-churn diagnostic below: the "most likely a
+   mid-month aircraft/configuration swap" guess written here originally
+   was tested directly and refuted (the 190 rows have *below*-average
+   aircraft churn, not above), so that explanation is wrong and is not
+   restated — "cause unknown" is the accurate status, not a guess dressed
+   up as a finding.
 
 ### Final row counts (all periods landed)
 
@@ -1635,3 +1761,166 @@ and friends, so building them now would mean redoing them once that's
 decided. Streaming Parquet refactor and BigQuery `sources.yml` remain
 deferred, per instruction. GCP and the Census API key are still pending
 from the user.
+
+---
+
+## Round 6 (2026-08-10) — nonstop decision implemented, empty-string sweep, Module 3 built, stopped at human gate
+
+### Nonstop-restriction infrastructure
+
+New intermediate layer (all nonstop-restricted per the amendment log
+decision above): `int_nonstop_markets` (mkt_id → is_nonstop, from Coupon
+segment counts), `int_route_characteristics` (distance decile, hub status,
+Census region — one row per route, 15,788 routes), `int_carrier_presence`
+(passenger presence per route-carrier-quarter, no fare-bounds filter —
+the entry-detection input), `int_route_quarter_fares` (the fare outcome,
+built on `stg_db1b_market` so it inherits fare-bounds filtering). New
+seed `seed_state_census_region.csv` (51 rows, official 4-region/9-division
+US Census Bureau classification — territories not covered by that scheme
+map to `'Other/Territory'` via `COALESCE`, not silently dropped: 161 of
+15,788 routes). New mart `fct_entry_events` implementing the treatment
+rule via window functions over a densified route × entrant × quarter
+panel (absence of a row in `int_carrier_presence` means true zero
+passengers, not unknown, since every row there is summed from actual
+ticketed flights).
+
+**A real bug caught before it reached a single row of output, not after:**
+the quarter-calendar CTE used `n / 4` for integer division — DuckDB's `/`
+is float division, so `2015 + (n / 4)` produced `2015.25` etc. instead of
+proper years, and `fct_entry_events` returned exactly 0 rows (every join
+against real calendar years silently failed to match). Caught immediately
+by checking the row count before trusting it — 0 is as loud a signal as
+an error, just easier to miss. Fixed with `//` (DuckDB's integer-division
+operator). Re-run matched the pre-decision ad hoc analysis exactly: 568
+raw events, 371 clean-cohort events, 18 distinct entry quarters — the
+same numbers reported in the design-decision round, now produced by the
+real, tested pipeline instead of a throwaway script.
+
+`dbt build --target duckdb_dev` (staging + intermediate + marts): **102
+pass, 4 warn, 0 error, 106 tests total.** The 4 warns are all previously-
+known (190 T-100 passengers-exceed-seats, 5 T-100 duplicate groups, 51
+T-100 blank `region`, 4 fare-distribution-stability quarters) — nothing
+new. `fct_entry_events` carries a redundant self-check test
+(`dbt_utils.expression_is_true` re-asserting the treatment rule against
+the materialized table, not just trusting the SQL that built it) — passes.
+
+### Cohort table
+
+371 clean-cohort events across 18 distinct entry quarters:
+
+```
+entrant          B6  F9  G4  MX  NK  SY  WN  TOTAL
+2016 Q1           1   2   0   0   2   0   0      5
+2016 Q2           8  40   0   0  19   0   0     67
+2016 Q3           2   2   0   0   0   0   0      4
+2016 Q4           0   6   2   0  14   0   0     22
+2017 Q1           4   0   6   0   0   0   0     10
+2017 Q2           0   3   0   0  10   0   2     15
+2017 Q3           0  12   0   0   2   0   0     14
+2017 Q4           0  37   0   0   9   0   1     47
+2018 Q1           0   0   0   0   4   0   0      4
+2018 Q2           2  31   0   0  12   0   1     46
+2018 Q3           0   1   0   0   0   0   0      1
+2018 Q4           0   4   0   0   2   1   0      7
+2023 Q1           0   3   0   1   4   0   0      8
+2023 Q2           0  13   0   0  25   0   2     40
+2023 Q3           3   0   0   2   2   0   1      8
+2023 Q4           2   7   0   0   4   0   0     13
+2024 Q1           1   0   0   0   0   0   0      1
+2024 Q2           0  35   0   0  24   0   0     59
+```
+
+F9 (Frontier, 252 raw / most clean) and NK (Spirit, 223 raw) dominate,
+consistent with both being aggressive ULCC route-adders. G4/MX/SY
+(Allegiant/Breeze/Sun Country) are rare in this list — Allegiant and Sun
+Country's networks are already heavily nonstop-leisure-focused, so they
+have fewer genuinely *new* zero-to-500 transitions left to make; Breeze is
+recent (founded 2021) and thin in the pre-2023 cohorts by construction.
+
+### Entry-distribution investigation: a real, unresolved finding
+
+**The spike is real and not explained by seasonal demand.** Clean events
+by calendar quarter, pooled across years: Q1=28, **Q2=227**, Q3=27, Q4=89.
+Q2 alone is 61% of all clean events. Checked against total nonstop
+passenger volume by quarter (96.1M / 106.5M / 95.9M / 99.2M) — Q2 is only
+10.9% above the Q1/Q3 average, nowhere near enough to explain an 8.3x rate
+of detected entries. Checked whether the same route-carrier pairs repeat
+annually (which would indicate a seasonal-service loop misdetected as
+repeated "entry"): only 24 of 544 route-carrier pairs (4.4%) have more
+than one qualifying entry at all, and the gaps between repeats are
+multi-year (e.g. 2016→2022, 2017→2024), not annual — this specific
+mechanism is not the driver.
+
+**What the data does show, and what it means for validation:** of the 371
+clean-cohort events, **141 (38.0%) are already back below 500 passengers
+by T+2**, and **103 (27.8%) stay below 500 at T+2, T+3, and T+4** — nearly
+a full year after the nominal "entry," presence has not sustained even at
+minimal volume. The treatment rule as specified (build plan, unchanged)
+only checks T and T+1; it has no persistence requirement beyond that. This
+is consistent with a real share of detected events being seasonal/pulse
+service (a carrier runs a route for a season, pulls it before the next
+low season) rather than lasting competitive entry — plausible given F9/NK
+dominate the cohort and both carriers are known for aggressive seasonal
+leisure-route additions and drops. The likely mechanism connecting this to
+the Q2 spike: a spring/summer service launch (detected as "entry" in Q2,
+satisfying T/T+1) that winds down before the next winter would show up
+exactly as this pattern.
+
+**Not fixed unilaterally.** Adding a persistence requirement beyond T+1
+would change the treatment rule, and tuning the rule before the human
+validation gate — instead of diagnosing why apparent false positives occur
+and fixing the underlying logic — is the specific mistake the operating
+instructions warn against. Flagged here, visible in the hand-validation
+sample below (extended two quarters past what was asked, to T+2/T+3, so
+the pattern is visible in the actual table being validated), and left for
+the human gate to weigh in on.
+
+### Matching and covariate balance
+
+Coarsened exact matching per cohort (18 cohorts), covariates: distance
+decile, hub status (origin/dest hub combination), Census region (origin),
+and pre-period passenger volume decile — the volume decile computed
+*within each cohort's own matching pool* (treated routes + all
+not-yet-treated control routes at that cohort's entry quarter), using
+each route's total all-carrier passenger volume in the same 4 calendar
+quarters immediately preceding entry, not a static per-route figure.
+
+**344 of 371 treated events (92.7%) matched to at least one exact
+control.** Covariate balance (standardized mean difference, |SMD| > 0.1
+conventionally flagged as imbalanced), averaged across cohorts:
+
+| Covariate | SMD before matching | SMD after matching |
+|---|---|---|
+| Distance decile | 0.387 | -0.079 |
+| Pre-period volume decile | 1.468 | -0.098 |
+
+Both covariates move from badly imbalanced (especially volume — treated
+routes are far higher-volume pre-period than the raw not-yet-treated pool)
+to within the conventional 0.1 threshold after matching, on average.
+**Caveat, reported not hidden:** per-cohort balance is noisy for cohorts
+with few treated events (several small cohorts show |SMD| > 0.1 even after
+matching, and two single-treated-event cohorts, 2018 Q3 and 2024 Q1,
+can't produce an SMD at all — no variance with n=1). The aggregate picture
+is genuinely good; individual small cohorts should not be over-trusted on
+balance alone. Full per-cohort table in `module3_balance.csv` (not
+committed — regenerate from `fct_entry_events` + `int_carrier_presence`,
+this was an ad hoc analysis script, not a dbt model).
+
+### Human gate: 15-event hand-validation sample
+
+Random sample (seed 20260810) of 15 of the 371 clean-cohort events. Per
+instruction, presented and stopped here — not validated by this session,
+since historical route-announcement knowledge isn't something to guess at.
+Table extended two quarters past the requested "four quarters either
+side" (to T+2, T+3) specifically because the sustention finding above is
+otherwise invisible in the table — 5 of these 15 independently-randomly-
+sampled rows show the same collapse-to-near-zero-by-T+3 pattern, which is
+worth being able to see directly while validating, not just taking on
+this file's word for it.
+
+See the chat response for the full table (route, entrant, entry quarter,
+T-4..T-1, T, T+1, T+2, T+3, pre-period total incumbent passengers,
+pre-period incumbent count).
+
+**Waiting on the user's check before any further Module 3 or Module 4
+work**, per instruction.
