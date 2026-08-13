@@ -1924,3 +1924,82 @@ pre-period incumbent count).
 
 **Waiting on the user's check before any further Module 3 or Module 4
 work**, per instruction.
+
+### Human gate: FAILED (2026-08-10, same day)
+
+**Result:** more than 3 of 15 sampled events invalid — 5 of 15 (MCO→COS,
+CHI→ISP, RSW→ISP, AUS→MKE, DEN→BUF). Determined from the validation
+table's own pre-period columns, no external route-history lookup needed.
+
+**Diagnosis, three defects in the treatment rule as currently
+implemented (build plan text, unchanged since the original write-up):**
+1. No incumbent requirement — nothing requires a route to have an
+   existing operator before "entry." MCO→COS has zero pre-period
+   incumbents; the estimand (incumbent fare response) is undefined for an
+   event with no incumbent.
+2. No minimum pre-period market size — the "zero LCC passengers for 4
+   quarters" clause can be satisfied trivially by a route with barely any
+   traffic from anyone, which the null case (defect 1) is the extreme end
+   of, not a separate phenomenon.
+3. Persistence checked only at T and T+1 — already flagged in the prior
+   round (27.8% of clean events fall back below 500 through T+4);
+   confirmed here as consistent with the Q2 concentration and with
+   Frontier/Spirit's known aggressive seasonal route churn.
+
+**Not fixed by adjusting the 500-passenger floor** — correctly identified
+by the user as not addressing any of the three defects, since the floor
+constrains the *entrant's* volume at the moment of the transition, not
+whether an incumbent market existed beforehand.
+
+**Fix sequence, per instruction — diagnostics only this round, no
+cutoffs chosen by this session:**
+1. Add a minimum pre-period incumbent count and a minimum pre-period
+   total-passenger floor to the event definition (sample-definition
+   change, not a methodology change) — user picks the cutoffs from
+   reported distributions, not this session.
+2. Re-measure the Q2 concentration and the T+2–T+4 sustention rate after
+   step 1, before touching persistence (defect 3) at all — thin seasonal
+   markets are exactly what a market-size floor should remove, so
+   defect 3 may need no separate fix once step 1 lands.
+3. Only if step 2 leaves the problem standing: extend persistence past
+   T+1. Explicitly changes the estimand (effect of entry → effect of
+   *sustained* entry) and must be stated as such in the README/write-up,
+   not treated as a free parameter tweak. Alternative on the table:
+   estimate pulse and sustained entry as two separate findings rather
+   than filtering pulse entries out.
+
+**Diagnostics run this round (not implemented, reported in chat):**
+distribution of `pre_period_total_pax`/`pre_period_incumbent_count`
+across all 568 raw candidate events vs. a baseline of all 599,944
+nonstop route-quarter combinations; a candidate cutoff grid (4 incumbent
+thresholds × 5 pax thresholds, 20 combinations) with surviving raw/clean
+event counts and clean-cohort-quarter counts at each; B6 event count
+(41 raw / 23 clean, build plan's separate-robustness-check treatment
+confirmed unchanged).
+
+**Headline finding, stated plainly since it complicates the simplest
+version of the hypothesis:** relative to the *general* nonstop
+route-quarter population (mostly thin/rarely-flown city pairs — median
+pre-period pax across all 599,944 route-quarters is 1), the *typical*
+clean event is drawn from a substantially higher-volume market (median
+13,641) — 95.9% of all route-quarters fall below the median event's
+volume. Clean events are **not**, in aggregate, disproportionately drawn
+from the general population's thin tail. But there is a real, distinct
+minority within the events themselves: 35 of 568 raw events (6.2%) have
+exactly zero pre-period incumbents (and therefore zero pre-period
+passengers, mechanically) — a hard cliff, not a continuum — and the
+remaining distribution climbs continuously from there with no second
+sharp break (0, 1, 1, 1, 2, 3, 5, 11, 14, 16... climbing gradually into
+the thousands by the 10th–15th percentile). Both facts are true at once:
+most events look like real markets; a genuine minority don't, and that
+minority is what failed the hand-validation sample.
+
+Every cutoff combination tested (incumbent floor 0–3 × pax floor
+0–10,000) keeps clean-cohort entry quarters at 16–18, comfortably above
+the 12-quarter acceptance floor — no combination tested risks the
+Module 3 minimum. Not yet checked against more extreme cutoffs than the
+ones tested, since the user picks the actual cutoffs.
+
+**Nothing implemented this round** — event definition, staging models,
+and `fct_entry_events` are unchanged from the version that failed
+validation. Diagnostics only, per instruction.
