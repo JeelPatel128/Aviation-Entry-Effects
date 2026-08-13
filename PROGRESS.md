@@ -363,6 +363,80 @@ than treat the one instance as isolated.
 `dbt/models/staging/schema.yml`, `dbt/models/staging/stg_t100_segment.sql`,
 `dbt/models/staging/stg_db1b_coupon.sql`, this file.
 
+### 2026-08-10 — Module 3, gate failure fix: market-existence floor added (min 1 incumbent, min 500 pre-period passengers)
+
+**Before:** treatment rule required only zero LCC passengers for 4
+preceding quarters, then >=500 in T and T+1. Nothing required a route to
+have had an existing market at all.
+
+**After:** two floors added, applied to the 4-quarter pre-period, before
+clean-cohort determination: **>=1 pre-period incumbent carrier**, and
+**>=500 pre-period total passengers** (all carriers combined, same
+window). `min_pre_period_incumbents = 1`, `min_pre_period_pax = 500` in
+`fct_entry_events.sql`.
+
+**Why — incumbent floor:** the estimand is incumbent fare *response*.
+An event with zero pre-period incumbents has no incumbent for a response
+to be defined on; it is a hard logical requirement of the research
+question, not a discretionary choice. **Not set higher than 1**: a
+monopoly incumbent facing entry is the highest-signal case in the study
+(most rent to defend, largest expected response) — screening it out
+would remove the most informative observations and bias the pooled
+estimate toward zero. Measured: the incumbent floor does almost no
+independent filtering once the pax floor is applied (568→533 raw events
+at incumbents>=1 alone vs. 568→498 at pax>=500 alone; combined, still
+498) — it's present for the estimand's correctness, not for its
+filtering effect.
+
+**Why — pax floor set at 500, matching the entry threshold itself:** the
+market a carrier enters has to have been at least as large as the entry
+being detected, or the entrant's first quarter exceeds the entire prior
+market — market creation, not entry into a competitive one. This value
+also clears all 5 of the events that failed the first hand-validation
+gate (the largest of which had a pre-period total of 144).
+
+**Verified before implementing, not assumed:** DB1B is a 10% ticket
+sample; confirmed the `Passengers` field is raw sampled counts, not
+already grossed up, by inspecting the actual value distribution (2015
+Q1: 80.3% of rows have `Passengers=1`, rapidly decaying from there —
+the signature of small raw sample counts, not pre-multiplied estimates).
+Confirms "500" means what the build plan's own framing assumed ("roughly
+5,000 real passengers").
+
+**Effect, measured:** 568 raw / 371 clean / 18 quarters → **498 raw / 319
+clean / 17 quarters**. Comfortably clears the 12-quarter floor.
+
+**What did NOT resolve, contrary to expectation going in:** the Q2
+concentration and the T+2–T+4 sustention issue (see prior round) barely
+moved. Q2 share of clean events: 61.2% → **62.4%** (199/319, essentially
+unchanged). Share below 500 passengers by T+2: 38.0% → 33.5%; below 500
+at T+2/T+3/T+4 all three: 27.8% → **24.8%** — a modest few-point
+improvement, not the substantial drop that was the working hypothesis
+for why this floor might make a separate persistence fix unnecessary.
+The regenerated 15-event hand-validation sample still shows 5 of 15
+independently-drawn rows collapsing to near-zero by T+3. **This means
+defect 3 (no persistence check beyond T+1) looks like a real, separate
+problem, not one this floor happens to also fix** — reported plainly
+since it complicates the stated expectation, not smoothed over.
+
+**Not yet decided:** whether to extend persistence (changes the
+estimand — effect of entry vs. effect of *sustained* entry, must be
+stated explicitly if adopted) or estimate pulse and sustained entry as
+two separate findings. Decision point for the user, not resolved here.
+
+**Sensitivity specifications, pre-registered for Module 4, not yet
+run:** 2,500 and 5,000 pre-period-passenger floors, alongside the 500
+primary — see `aviation_entry_effects_build_plan.md`, Module 4. Chosen
+before seeing Module 4 results, specifically so they can't be
+retroactively selected to produce a preferred outcome.
+
+**Triggered by:** direct user instruction, following the first
+human-gate failure (5 of 15 hand-validated events invalid, all
+traceable to the missing market-existence requirement).
+**Edited in:** `dbt/models/marts/fct_entry_events.sql`,
+`dbt/models/marts/schema.yml`, `aviation_entry_effects_build_plan.md`
+(Module 4 sensitivity specifications), this file.
+
 ---
 
 ## Module 1 — Data acquisition and landing

@@ -5,12 +5,15 @@ models:
     description: >
       Module 3 entry events, nonstop-restricted sample (2026-08-10
       decision). One row per (route, entrant_carrier, entry_quarter)
-      satisfying the build plan's treatment rule: zero passengers for the
+      satisfying the build plan's treatment rule (zero passengers for the
       4 quarters preceding T, then >=500 sampled passengers in both T and
-      T+1. is_clean_cohort flags the 4-clean-quarter-before-and-after
-      cohort-inclusion window (build plan, amended 2026-08-06) --
-      reported for every raw event so the raw-vs-clean gap is visible,
-      not pre-filtered away.
+      T+1) AND the market-existence floor added 2026-08-10 after the
+      first human-gate validation failed (>=1 pre-period incumbent
+      carrier, >=500 pre-period total passengers -- see model docstring
+      and PROGRESS.md amendment log). is_clean_cohort flags the
+      4-clean-quarter-before-and-after cohort-inclusion window (build
+      plan, amended 2026-08-06) -- reported for every qualifying event so
+      the raw-vs-clean gap is visible, not pre-filtered away.
     columns:
       - name: origin_metro
         tests: [not_null, not_blank]
@@ -46,3 +49,10 @@ models:
               and entry_plus_1_passengers >= 500
               and pax_t_minus_1 = 0 and pax_t_minus_2 = 0
               and pax_t_minus_3 = 0 and pax_t_minus_4 = 0
+      # Same principle, for the 2026-08-10 market-existence floor: if this
+      # ever fails, the floor stopped being applied, not a data problem.
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: >
+              pre_period_incumbent_count >= 1
+              and pre_period_total_pax >= 500

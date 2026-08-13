@@ -1,9 +1,26 @@
 {#
   Entry event construction (Module 3), on the nonstop-restricted sample
-  (2026-08-10 decision -- see amendment log). Treatment rule, unchanged
-  from the build plan: a designated LCC/ULCC carries zero passengers on a
-  route for the 4 quarters preceding T, then >=500 sampled passengers in
-  both T and T+1.
+  (2026-08-10 decision -- see amendment log). Treatment rule: a
+  designated LCC/ULCC carries zero passengers on a route for the 4
+  quarters preceding T, then >=500 sampled passengers in both T and T+1
+  (build plan, unchanged) -- **plus two market-existence floors added
+  2026-08-10 after the first human-gate validation failed**: at least 1
+  pre-period incumbent carrier, and at least 500 pre-period total
+  passengers (all carriers, summed over the same 4 preceding quarters).
+  See the amendment log ("Module 3, gate failure -- market-existence
+  floor added") for the full reasoning: without these, the rule could be
+  satisfied by a route with no pre-existing market at all (5 of the
+  first 15 hand-validated events were exactly this -- e.g. a route with
+  zero incumbents, where "incumbent fare response" is undefined).
+  DESIGNATED_PAX_FLOOR is deliberately the same 500 used for the entry
+  threshold itself: the market has to have been at least as large as the
+  entry being detected, or the entrant's first quarter would exceed the
+  entire prior market -- market creation, not entry into a competitive
+  one. The incumbent-count floor is doing almost no independent
+  filtering work once the pax floor is applied (measured: both floors
+  together vs. pax-floor-alone land on the same 319 clean events) -- it's
+  present for the estimand's correctness (an event needs an incumbent to
+  have a fare response to measure), not for its filtering effect.
 
   Grain: one row per (route, entrant_carrier, entry_quarter) satisfying
   the rule -- a route can appear more than once if more than one entrant
@@ -23,9 +40,13 @@
   is_clean_cohort flags whether this event has 4 consecutive clean
   (in-window, non-COVID) quarters both before and after T -- the Module 3
   cohort-inclusion window (build plan, amended 2026-08-06). Reported for
-  every raw event, not just clean ones, so the raw-vs-clean gap stays
-  visible rather than silently filtered before this table exists.
+  every event meeting the entry + market-existence rule, not just clean
+  ones, so the raw-vs-clean gap stays visible rather than silently
+  filtered before this table exists.
 #}
+
+{% set min_pre_period_incumbents = 1 %}
+{% set min_pre_period_pax = 500 %}
 
 {% set entrants = ['WN', 'NK', 'F9', 'G4', 'SY', 'MX', 'B6'] %}
 
@@ -99,7 +120,7 @@ with_windows as (
 
 ),
 
-raw_events as (
+candidate_events as (
 
     select
         origin_metro, dest_metro, carrier as entrant_carrier,
@@ -120,11 +141,29 @@ pre_period_stats as (
         e.origin_metro, e.dest_metro, e.entrant_carrier, e.entry_year, e.entry_quarter,
         sum(p.passengers) as pre_period_total_pax,
         count(distinct case when p.passengers > 0 then p.carrier end) as pre_period_incumbent_count
-    from raw_events e
+    from candidate_events e
     left join presence_indexed p
         on p.origin_metro = e.origin_metro and p.dest_metro = e.dest_metro
        and p.quarter_index between e.quarter_index - 4 and e.quarter_index - 1
     group by e.origin_metro, e.dest_metro, e.entrant_carrier, e.entry_year, e.entry_quarter
+
+),
+
+-- Market-existence floor (added 2026-08-10, gate-failure fix -- see model
+-- docstring): a candidate event only qualifies as an entry event at all if
+-- a market existed for the entrant to enter. This is a sample-definition
+-- filter, applied before clean-cohort determination, not a change to the
+-- entry-detection rule itself.
+qualifying_events as (
+
+    select e.*
+    from candidate_events e
+    inner join pre_period_stats p
+        on e.origin_metro = p.origin_metro and e.dest_metro = p.dest_metro
+       and e.entrant_carrier = p.entrant_carrier
+       and e.entry_year = p.entry_year and e.entry_quarter = p.entry_quarter
+    where p.pre_period_incumbent_count >= {{ min_pre_period_incumbents }}
+      and p.pre_period_total_pax >= {{ min_pre_period_pax }}
 
 ),
 
@@ -143,7 +182,7 @@ clean_cohort_flag as (
             where qc.quarter_index between e.quarter_index + 1 and e.quarter_index + 4
               and {{ is_covid_quarter('qc.year', 'qc.quarter') }}
         ) as post_period_clean
-    from raw_events e
+    from qualifying_events e
 
 )
 

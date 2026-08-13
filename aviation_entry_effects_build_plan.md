@@ -56,7 +56,29 @@ Decision output: for a given route and entry scenario, defend or concede, with a
 
 > A route is *treated* in quarter T if a designated LCC/ULCC carries zero passengers on that route for the four quarters preceding T, and at least 500 sampled passengers in T and in T+1.
 
-The 500-passenger floor on a 10% sample means roughly 5,000 real passengers per quarter, which filters out interline and codeshare noise that would otherwise register as fake entry. The T+1 requirement filters one-quarter seasonal blips.
+The 500-passenger floor on a 10% sample means roughly 5,000 real passengers per quarter, which filters out interline and codeshare noise that would otherwise register as fake entry (**verified 2026-08-10, not assumed: `Passengers` confirmed to be raw 10%-sample ticket counts, not already grossed up — 80.3% of DB1B Market rows have `Passengers=1`, the signature of a small raw sample count**). The T+1 requirement filters one-quarter seasonal blips.
+
+> **Amended 2026-08-10** (see `PROGRESS.md`, "Module 3, gate failure fix"):
+> the rule above has no incumbent requirement and no minimum pre-period
+> market size — a route with no (or almost no) pre-existing traffic can
+> trivially satisfy "zero LCC passengers for 4 quarters." Caught by the
+> Module 3 human gate: 5 of the first 15 hand-validated events had no
+> real incumbent market (one had zero incumbents entirely). Two floors
+> added to the pre-period (4 quarters preceding T): **at least 1
+> incumbent carrier**, and **at least 500 total passengers, all
+> carriers** — the same value as the entry threshold, on the reasoning
+> that the market entered has to have been at least as large as the
+> entry itself, or it's market creation, not competitive entry. The
+> incumbent floor is not set above 1: a monopoly incumbent is the
+> highest-signal case in the study (most rent to defend), and screening
+> it out would remove the most informative observations while attenuating
+> the pooled estimate toward zero. Measured effect: 568 raw / 371 clean
+> events / 18 quarters → 498 raw / 319 clean / 17 quarters. A separate,
+> not-yet-resolved finding from the same gate: the entry-quarter
+> clustering in Q2 (~61-62%) and a share of events not sustaining past
+> T+1 (~25-28%) are **not** substantially fixed by this floor — see
+> `PROGRESS.md` for the numbers and the open question of whether a
+> persistence extension is needed.
 
 Designated entrants: Southwest (WN), Spirit (NK), Frontier (F9), Allegiant (G4), Sun Country (SY), Breeze (MX), JetBlue (B6). Treat JetBlue separately in a robustness check since its positioning is contested.
 
@@ -302,6 +324,17 @@ ATT without showing the split first.
 - Honest DiD sensitivity analysis (Rambachan and Roth) to show how large a parallel-trends violation would have to be to overturn your result
 - Leave-one-carrier-out re-estimation
 - Alternative treatment threshold (250 and 1000 passengers instead of 500)
+- **Added 2026-08-10 (see `PROGRESS.md`, Module 3 gate-failure fix):
+  pre-registered pre-period-market-size sensitivity specifications —
+  re-estimate at pre-period-total-passenger floors of **2,500** and
+  **5,000**, alongside the 500 primary (the same value as the entry
+  threshold itself, adopted as the primary specification's floor).
+  Pre-specified now, before Module 4 runs, specifically so the cutoffs
+  can't be chosen retroactively after seeing which one produces a
+  preferred result. Stability of the estimate across all three is a
+  robustness finding; systematic movement across them (e.g. effects
+  concentrating in thinner or thicker markets) is itself a reportable
+  finding, not a failure to reconcile.**
 - **Added 2026-08-06 (see `PROGRESS.md`): re-estimate including interline
   itineraries with an allocated fare, as a check on the single-carrier
   restriction's differential impact.** Measured on the full landed
