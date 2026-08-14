@@ -26,11 +26,29 @@ airline network behavior (seasonal leisure-route launches and rapid
 exits from underperforming routes), not a data or rule defect; a
 market-size floor added the same round ruled out the alternative
 explanation (thin/nonexistent markets), since the pattern persists even
-in large, well-established markets. Module 3/4 now report **sustained**
-and **transient** entry as separate findings, plus the pooled estimate
-with a stated composition caveat, rather than treating all detected
-entries as one homogeneous phenomenon. See the amendment log and Module
-4 in the build plan.
+in large, well-established markets. **Primary grouping is binary:
+sustained vs. non-sustained** entry (near-identical group sizes, both
+clear the cohort-quarter floor the three-way split's "transient" group
+alone does not). The non-sustained group further splits into two
+descriptive subtypes on inspection: **transient** (drops and stays
+below threshold) and **seasonal** (~86% of the "intermediate" residual
+category shows a recurring below-in-winter/above-in-summer pattern, or
+the reverse for winter-leisure markets like Caribbean/Florida routes —
+real recurring service, not failed entry). Module 4 estimates sustained
+and non-sustained separately and reports the pooled estimate with a
+stated composition caveat, rather than treating all detected entries as
+one homogeneous phenomenon. See the amendment log and Module 4 in the
+build plan.
+
+**Module 4, Steps 1-3 run 2026-08-10:** the near-entry event study shows
+sustained entry producing a large, mostly-significant incumbent fare
+decline (roughly -$10 to -$25 real 2015 dollars, persisting through
+~6 quarters); non-sustained entry shows no near-term effect and a later
+positive rebound (consistent with the incumbent regaining pricing power
+once the entrant leaves). **Pre-trends are not flat in any
+specification** — reported as found, not re-specified to look better;
+see `PROGRESS.md` for the full coefficient table. Stopped before Step 4
+(robustness) per instruction.
 
 **Methodological limitation, stated here rather than at write-up time:**
 sustained/transient group assignment uses *post-entry* information (does

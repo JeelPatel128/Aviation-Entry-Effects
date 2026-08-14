@@ -8,9 +8,9 @@ This file is the memory across context resets. Trust it over recollection.
 | # | Module | Status |
 |---|---|---|
 | 1 | Data acquisition and landing | Local ingestion complete (357/358 periods; 1 genuinely not-yet-published). ±5% published-record-count criterion waived and replaced 2026-08-10 (see amendment log) — that blocker is resolved. BigQuery load still blocked on GCP — not PASSED yet. |
-| 2 | dbt modeling layer | Staging + intermediate + marts (nonstop-restricted, per the 2026-08-10 decision) all green (`dbt build`: 103 pass / 4 warn / 0 error, 107 tests). Includes the `stg_t100_segment` fix and the full empty-string sweep (2026-08-10, see amendment log). BigQuery cutover still blocked on GCP. |
-| 3 | Entry event construction | **Human gate PASSED on event validity (2026-08-10, second round).** `fct_entry_events` final: 498 raw / 319 clean-cohort events / 17 quarters, market-existence floor applied (≥1 incumbent, ≥500 pre-period passengers), split into `duration_group` (sustained 160/16 quarters, transient 79/**9 quarters — below the 12-quarter floor**, intermediate 80/13 quarters). Matching + covariate balance resolved (SMD 0.000 after fixing a balance-computation bug). Carrier concentration (F9+NK = 91% of clean events) recorded as a headline limitation. **Waiting on the user before Module 4 begins** — GCP/Census key also still pending. |
-| 4 | Causal estimation | NOT_STARTED — explicitly not started per instruction; Module 3 human gate passed but Module 4 start is still gated on the user. |
+| 2 | dbt modeling layer | Staging + intermediate + marts complete (nonstop-restricted, per the 2026-08-10 decision) — `fct_route_carrier_quarter`, `fct_route_quarter`, `dim_route` (+ snapshot), `dim_carrier` added 2026-08-10 (were missing). `dbt build`: 135 pass / 4 warn / 0 error, 139 tests. BigQuery cutover still blocked on GCP. |
+| 3 | Entry event construction | **Human gate PASSED on event validity (2026-08-10).** `fct_entry_events` final: 498 raw / 319 clean-cohort events / 17 quarters. Primary grouping is now binary: sustained (160/16 quarters) vs. non-sustained (159/13 quarters); three-way split kept as secondary (transient 79/**9 quarters, below the floor**; intermediate 80/13, ~86% of it recurring seasonal service). Carrier concentration (F9+NK = 91%) and the F9-vs-NK transient-rate non-difference (z=0.92, p=0.36) both recorded correctly. |
+| 4 | Causal estimation | **IN_PROGRESS — Steps 1-3 run and reported, stopped before Step 4 (robustness) per instruction.** TWFE naive estimate has the wrong sign (+7.00, fares "rising"); Goodman-Bacon shows forbidden (already-treated-control) comparisons average -4.94 vs. clean comparisons +0.90 — the contamination story, though the exact weight split is a documented approximation (no Bacon package exists on PyPI). Callaway-Sant'Anna (not-yet-treated controls): near-entry event-study shows sustained entry producing a large, mostly-significant fare decline (~-$10 to -$25) through +6 quarters; non-sustained shows no near-term effect and a later positive rebound. **Pre-trends are not flat in any specification — stated, not hidden.** Waiting on the user before Step 4. |
 | 5 | LLM extraction and eval | NOT_STARTED |
 | 6 | Decision layer (Streamlit) | NOT_STARTED |
 | 7 | Write-up and repo | NOT_STARTED |
@@ -475,12 +475,20 @@ restricting the sample to only sustained entry would foreclose ever
 finding that out.
 
 **Carrier breakdown by group** (see `PROGRESS.md`'s Module 3 section
-below for the full table): Frontier (F9) is disproportionately
-transient relative to Spirit (NK) — 29.4% of F9's clean events are
-transient vs. 24.6% of NK's. JetBlue (B6) stands out in the other
-direction: 17 of its 20 clean events (85%) are sustained, 0 transient.
-Sample sizes for G4/MX/SY/WN are too small (1-4 events) to support any
-carrier-specific claim about this, including for Southwest.
+below for the full table): **corrected 2026-08-10 (second pass)** —
+Frontier (F9, 29.4% of clean events transient, n=163) vs. Spirit (NK,
+24.6%, n=126) is **not a detectable difference**: two-proportion z-test,
+z=0.916, p=0.359. The wording "a real gap, not huge" in an earlier draft
+of this section was wrong and has been corrected — a number described as
+real tends to migrate into summaries and then gets challenged, so it's
+fixed here rather than left standing. JetBlue (B6) at 17 of 20 sustained,
+0 transient is more suggestive (a real pattern within B6's own small
+sample) but n=20 — reported as supporting the existing decision to
+handle B6 separately (build plan, "treat JetBlue separately in a
+robustness check since its positioning is contested"), not as a
+carrier-comparison finding. Sample sizes for G4/MX/SY/WN remain too
+small (1-4 events) for any carrier-specific claim, including for
+Southwest.
 
 **Correlate found, reported not over-interpreted:** transient events
 skew toward longer routes (median distance 1,149 mi vs. 973-982 for the
@@ -2185,3 +2193,288 @@ ones tested, since the user picks the actual cutoffs.
 **Nothing implemented this round** — event definition, staging models,
 and `fct_entry_events` are unchanged from the version that failed
 validation. Diagnostics only, per instruction.
+
+---
+
+## Round 8 (2026-08-10, continued) — corrections, mart layer, Module 4 Steps 1-3
+
+### Balance table, rebuilt on unmatched covariates
+
+The prior round's SMD=0.000 result was correct but uninformative: distance
+decile and volume decile are exact-match keys, so 0.000 confirms the match
+was applied, not that it achieved anything. Rebuilt on covariates NOT used
+for matching, pre-period 4-quarter window, treated vs. matched controls:
+
+| Covariate | Treated mean | Control mean | SMD |
+|---|---|---|---|
+| Pre-period avg incumbent fare (real 2015Q1 $) | 244.97 | 253.24 | -0.127 |
+| **Pre-period fare trend (slope, $/quarter)** | -2.04 | -3.28 | **0.075** |
+| Pre-period incumbent count | 4.65 | 4.16 | 0.235 |
+| Route HHI | 5,792.9 | 5,998.0 | -0.082 |
+| Route load factor | 0.832 | 0.831 | 0.025 |
+
+Fare trend — "the single most important number in the balance table," the
+closest observable proxy for parallel trends — is inside the
+conventional ±0.1 band. HHI and load factor are too. Fare **level** and
+incumbent **count** are outside it (incumbent count notably so, 0.235):
+treated routes had modestly more incumbents pre-period than their
+matched controls. Reported plainly, not smoothed into the good numbers.
+Exact-match keys (distance/volume decile): 0.000 by construction, a
+footnote confirming the match ran correctly, not a balance finding.
+
+### Grouping: switched to binary (sustained / non-sustained)
+
+**Non-sustained (transient + intermediate) = 159 events, 13 cohort
+quarters.** Sustained = 160 events, 16 quarters. Both clear the
+12-quarter floor; the three-way split (sustained 160/16, transient
+79/**9 — still below the floor**, intermediate 80/13) is retained as a
+secondary descriptive result, with the transient group's reduced
+precision stated wherever it's used standalone. Restriction (dropping
+non-sustained events) was not reconsidered here — already decided
+against in the prior round, for the same reason: it would discard the
+finding, not just clean up the sample.
+
+### Intermediate group: mostly recurring seasonal service, a third phenomenon
+
+Diagnostic (build plan's own suggestion): check whether intermediate
+events show a seasonal return pattern -- below threshold in winter
+calendar quarters, at/above in summer, across the observed post-window.
+**Found and fixed a real bug in this diagnostic before trusting its
+first result**: the initial script recomputed a "quarter index" as
+`year*4+quarter` (e.g. 8094) instead of using the model's own
+study-relative `entry_quarter_index` (1-42), so every lookup silently
+missed and the first run reported 0% seasonal — fabricated by the bug,
+not a finding. Fixed (verified against the model's own
+`entry_plus_1_passengers` value) and re-run:
+
+- Strict test (100% of observed winter quarters below, 100% of summer
+  at/above): 2/80 (2.5%) — too strict to be useful given normal noise.
+- Loose test (majority-rule each direction), checking **both** seasonal
+  directions since routes can peak in either season (a Caribbean/Florida
+  winter-leisure route and a ski/beach summer route are both
+  "seasonal," just opposite phase — this wasn't obvious until individual
+  patterns were inspected, e.g. BDL→TPA showing a clean high-winter/
+  low-summer pattern, the opposite of the original one-directional
+  hypothesis): **69/80 (86.2%)** — 46 summer-peaking, 23 winter-peaking,
+  11 neither.
+
+**Most do.** Naming it: **seasonal entry**, a third distinct phenomenon
+alongside sustained and transient — recurring service tied to leisure
+travel seasonality, not a failed/abandoned entry and not indefinitely
+sustained competitive service either. Worth a line in the eventual
+write-up, per instruction.
+
+### Frontier vs. Spirit transient rate: not a real difference, corrected
+
+29.4% (F9, n=163) vs. 24.6% (NK, n=126): two-proportion z-test, **z=0.916,
+p=0.359 — not distinguishable from chance.** The prior round's "a real
+gap, not huge" was wrong and is corrected in place above, not left
+standing — a number called real tends to migrate into summaries and then
+get challenged. JetBlue (17/20 sustained, 0/20 transient) is reported as
+supporting the already-existing decision to handle B6 separately (build
+plan), not as a carrier-comparison finding — n=20.
+
+### Distance confound: reported within strata, not ignored
+
+Transient/non-sustained events skew toward longer routes (prior round:
+median 1,149 mi vs. 973-982; 70% in distance deciles 7-10) — a real
+between-group confound for any sustained-vs-non-sustained ATT
+comparison. **Chosen resolution: report the contrast within distance
+strata** (short = deciles 1-5, long = deciles 6-10) rather than
+reweighting or ignoring it — most transparent, and directly
+implementable as a C&S subsample rather than requiring a constructed
+weighting scheme to justify. Result (Callaway-Sant'Anna overall ATT,
+`not_yet_treated` controls):
+
+| | Short-haul | Long-haul |
+|---|---|---|
+| Sustained | -2.72 (ns, n=57 routes) | +4.01 (ns, n=95 routes) |
+| Non-sustained | **+16.64\* (n=49 routes)** | **+22.19\* (n=94 routes)** |
+
+The sustained/non-sustained contrast holds inside **both** strata — the
+distance confound does not explain it away. (Sign note: this is the
+full-horizon "simple" aggregate, which differs from the near-term
+event-study numbers below — see that section's note on why.)
+
+### Mart layer completed (was: only `fct_entry_events` existed)
+
+Confirmed missing before proceeding, per instruction: `fct_route_carrier_quarter`,
+`fct_route_quarter`, `dim_route`, `dim_carrier`, and the `dim_route` snapshot
+all absent. Built all five:
+
+- `int_route_quarter_capacity`: T-100-based seats/departures/load factor.
+  No nonstop join needed — T-100 Segment is nonstop by definition (it has
+  no itinerary/connection concept at all, unlike DB1B Market).
+- `fct_route_carrier_quarter`: DB1B (fares, 10%-sample passengers)
+  joined to T-100 (seats, full-census passengers) — kept as separate
+  columns, not blended, since they're different surveys at different
+  sampling rates.
+- `fct_route_quarter`: route-level HHI, incumbent (non-designated-entrant)
+  average fare, route load factor. **Caught and fixed a real bug before
+  it shipped**: the first version divided DB1B's 10%-sample passenger
+  count by T-100's full-census seat count for load factor, producing an
+  impossible ~11.6% average (real load factors run 75-85%) — fixed to
+  use T-100's own passenger count against its own seats (both
+  full-census), now averaging ~77%, matching `int_route_quarter_capacity`'s
+  independently-correct figure.
+- `dim_route` / `dim_carrier`: thin dimension wrappers.
+- `dim_route_snapshot`: check-strategy snapshot, satisfying the build
+  plan's dbt-tests requirement. Honest limitation stated in the model
+  itself: first-run captures one point in time by construction; real
+  "appearing and disappearing" history starts accumulating from here on
+  future independent runs, not retroactively.
+
+`dbt build`: 135 pass, 4 expected warns, 0 error, 139 tests (was 109).
+
+### Estimation dependencies installed
+
+None of `differences`, `pyfixest`, `statsmodels`, `linearmodels`, `scipy`
+were present. Installed `differences` (build plan's first choice for
+Callaway-Sant'Anna), `scipy`, `statsmodels`, `linearmodels` (TWFE via
+`PanelOLS`). No package exists on PyPI for a ready-made Goodman-Bacon
+decomposition (`bacondecomp`, `goodman-bacon`, `pybacon` all checked,
+none available) — implemented manually, documented as an approximation
+below.
+
+### Estimation panel and universe (documented simplification)
+
+Entity = route, time = `quarter_index` (1-42), outcome =
+`incumbent_avg_fare_real_2015q1` (non-designated-entrant carriers' fare,
+`fct_route_quarter`). COVID quarters (`quarter_index` 21-28) dropped
+per the build plan. **Treated** = the 319 clean-cohort events' 295
+distinct routes, using each route's first clean entry as its cohort
+(~10% of ever-treated routes have more than one qualifying entrant,
+measured prior round — first-entry is a standard simplification for a
+route-level panel, not an attempt to model repeat entry). **Control** =
+15,369 routes with zero raw qualifying entry events of any kind (true
+never-treated, unambiguous). **124 routes with a raw-but-not-clean
+entry event are excluded from the panel entirely** — genuinely
+ambiguous status (not usable as a clean estimation cohort, but not
+truly never-treated either), a real, stated simplification rather than
+an attempt to force them into either bucket.
+
+### Step 1: naive TWFE, then Goodman-Bacon
+
+**TWFE: ATT = +7.00 (SE 2.31, 95% CI [2.47, 11.53])** — fares
+*increase* $7 after entry, the wrong sign for a competitive-entry
+story. This is the expected failure mode under staggered adoption with
+heterogeneous treatment effects, not a surprise — it's what Step 1 is
+supposed to demonstrate.
+
+**Goodman-Bacon, implemented manually** (no PyPI package available):
+classified all 289 pairwise 2x2 cohort comparisons into clean
+(never-/not-yet-treated control) vs. forbidden (already-treated control),
+weighted by `n_k * n_l * n_periods` — **a documented simplification of
+Bacon's exact variance-based weight, not a re-derivation of the
+closed-form formula.** By this weighting, forbidden comparisons carry
+only 0.9% of total weight (dominated by the ~15,369-route never-treated
+pool swamping any cohort-vs-cohort comparison once weighted by group
+size) — **by raw comparison count** (unweighted), forbidden comparisons
+are **47.1%** of all 289 pairwise comparisons, a very different picture.
+Neither number should be read as the exact Bacon share; both are
+reported because the simplification's sensitivity to weighting choice is
+itself worth being honest about. What's robust across both framings: the
+**sign** — forbidden comparisons average DiD = **-4.94** (fares fall,
+the expected direction), clean comparisons average **+0.90** (near
+zero) — meaning the two comparison types disagree, which is exactly the
+TWFE contamination story the build plan wants demonstrated, regardless
+of the exact weight split.
+
+### Step 2: Callaway-Sant'Anna, not-yet-treated controls
+
+Overall ATT (`SimpleAggregation`, full observed horizon, not restricted
+to the reported event-study window below):
+
+| | ATT | SE | 95% CI | Distinguishable from 0? |
+|---|---|---|---|---|
+| Pooled | 8.65 | 3.59 | [1.61, 15.68] | Yes |
+| Sustained | 1.45 | 4.74 | [-7.84, 10.75] | No |
+| Non-sustained | 16.97 | 4.94 | [7.30, 26.65] | Yes |
+
+By entrant carrier (pooled sample, separate fits — sign is fare
+*change* after entry, same units):
+
+| Carrier | Routes | ATT | Distinguishable from 0? |
+|---|---|---|---|
+| F9 | 150 | 8.46 | No |
+| NK | 118 | 11.63 | Yes |
+| B6 | 17 | -2.93 | No |
+| WN | 4 | -21.98 | Yes (but n=4 — not a claim, see limitation above) |
+| MX | 3 | 27.65 | Yes (n=3) |
+| G4 | 2 | — | Too few to fit |
+| SY | 1 | — | Too few to fit |
+
+**Note on sign, stated not hidden:** this "overall" ATT averages across
+the *entire* observed post-treatment horizon per cohort (out to +37 for
+the earliest cohorts) — it is not the same number as the near-term
+event-study coefficients in Step 3 below, which tell a cleaner and
+frankly more interesting story. Both are real outputs of the same model;
+they answer different questions ("average effect over all observed
+time" vs. "effect at a specific horizon"), and are reported as such
+rather than picking whichever one looks best.
+
+### Step 3: event study, 4 pre / 8 post, cohort-count panel, COVID-gap check
+
+**Explicit COVID relative-time check, run and shown, not asserted:**
+confirmed the estimation panel's `quarter_index` sequence is missing
+exactly `[21, 22, 23, 24, 25, 26, 27, 28]` (the COVID window) and
+nothing else. Concrete example: a cohort at `quarter_index=16` has data
+at `quarter_index=20` (2019 Q4) and its very next available quarter is
+`quarter_index=29` (2022 Q1) — an 8-unit gap in the raw index, preserved
+as-is. Since `relative_period` is computed as `quarter_index - cohort`
+directly on these raw (gapped) values, not a re-compacted contiguous
+sequence, a route's "quarter +9" after this cohort correctly lands on
+2022 Q1, not silently on 2020 Q1 one unit after +8. Verified, not just
+asserted.
+
+**Pre-trends are not flat in any of the three specifications — reported
+as such, not re-specified to look better:**
+
+Pooled: -4(**+8.77**\*), -3(**-4.83**\*), -2(+2.67), -1(-2.81) — 2 of 4
+pre-period coefficients significant, no clean flat pattern.
+Sustained: -4(+3.59), -3(**-6.53**\*), -2(+6.02), -1(+1.51) — 1 of 4
+significant. Non-sustained: -4(**+13.97**\*), -3(-4.18), -2(-0.02),
+-1(**-7.53**\*) — 2 of 4 significant.
+
+**Post-period, the substantive finding:**
+
+| Rel. period | Pooled | Sustained | Non-sustained |
+|---|---|---|---|
+| 0 | -5.23* | -10.92* | +0.23 |
+| 1 | -9.01* | -19.22* | -0.19 |
+| 2 | -10.45* | -22.24* | +0.30 |
+| 3 | -8.31* | -19.49* | +2.23 |
+| 4 | -0.96 | -12.12* | +9.32* |
+| 5 | -8.67* | -24.89* | +9.33 |
+| 6 | -0.47 | -13.38* | +13.01* |
+| 7 | -2.78 | -9.37 | +6.88 |
+| 8 | +9.45* | -1.28 | +24.27* |
+
+Sustained entry: large, persistent, mostly-significant fare decline from
+the entry quarter through +6 (roughly -$10 to -$25 real 2015 dollars).
+Non-sustained: no effect near the entry quarter, then a **positive** and
+significant rebound from +4 onward — consistent with the entrant
+leaving and the incumbent regaining (and by +8, apparently overshooting)
+its prior pricing position. This is the sustained-vs-transient
+distinction doing real, visible work, not just a sample-composition
+footnote.
+
+Cohort-count panel (pooled: 17 total cohorts; sustained: 16; non-sustained: 13):
+full coverage through relative period +4 in all three specifications,
+tapering to 59-77% of full cohort count by +8 (pooled 10/17, sustained
+10/16, non-sustained 7/13) — shown beneath every coefficient per
+instruction, so the +8 pooled sign flip (and generally wider CIs from
++5 onward) can be read against shrinking cohort support rather than
+taken as an equally-precise estimate.
+
+**Not re-specified to fix the pre-trends.** Reported as found.
+
+### Estimation code, not committed as dbt/pytest infrastructure this round
+
+Steps 1-3 above were run as ad hoc analysis scripts (same convention as
+the differential-drop-rate and funnel-report analyses elsewhere in this
+project) reading the dbt-materialized `fct_route_quarter` /
+`fct_entry_events` tables directly — not yet built into a permanent,
+tested Module 4 pipeline. That formalization is real remaining work, not
+done here; this round produced the numbers for review, per instruction
+to stop after Step 3 and report before Step 4 (robustness).

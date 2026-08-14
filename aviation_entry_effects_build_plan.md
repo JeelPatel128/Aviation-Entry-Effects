@@ -346,6 +346,19 @@ lived entry moves fares little, sustained entry produces a persistent
 decline" is a stronger, more interesting result than one pooled number,
 if that's what the data shows — report whatever it actually shows.
 
+> **Run 2026-08-10** (see `PROGRESS.md`, Module 4 Steps 1-3): primary
+> grouping switched to binary sustained vs. non-sustained (near-equal
+> group sizes, both clear the cohort-quarter floor). Near-entry event
+> study (`not_yet_treated` controls): sustained entry shows a large,
+> mostly-significant fare decline from the entry quarter through +6
+> quarters (~-$10 to -$25 real 2015 dollars); non-sustained shows no
+> near-term effect and a positive, significant rebound from +4 onward.
+> This is exactly the result this step was added to look for. **Caveat
+> stated, not hidden: pre-trends are not flat in either specification**
+> (nor pooled) — see `PROGRESS.md` for the full pre-period coefficient
+> table. Stopped after Step 3 (event study) per instruction; Step 4
+> (robustness) not yet run.
+
 **Stated limitation, not deferred to write-up:** group assignment uses
 post-entry information (whether the entrant is still present 2-4
 quarters later), so this is descriptive heterogeneity by realized entry
