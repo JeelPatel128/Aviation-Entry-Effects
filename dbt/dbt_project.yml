@@ -9,6 +9,7 @@ seed-paths: ["seeds"]
 macro-paths: ["macros"]
 test-paths: ["tests"]
 analysis-paths: ["analyses"]
+snapshot-paths: ["snapshots"]
 
 clean-targets:
   - "target"

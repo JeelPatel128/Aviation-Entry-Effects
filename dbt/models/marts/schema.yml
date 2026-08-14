@@ -61,3 +61,64 @@ models:
             expression: >
               pre_period_incumbent_count >= 1
               and pre_period_total_pax >= 500
+
+  - name: fct_route_carrier_quarter
+    description: >
+      Route-carrier-quarter fact table, nonstop-restricted. DB1B (fares,
+      sampled passengers) left/full-joined to T-100 (seats, departures,
+      load factor).
+    columns:
+      - name: origin_metro
+        tests: [not_null, not_blank]
+      - name: dest_metro
+        tests: [not_null, not_blank]
+      - name: carrier
+        tests: [not_null, not_blank]
+    tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments: {combination_of_columns: [origin_metro, dest_metro, carrier, year, quarter]}
+
+  - name: fct_route_quarter
+    description: >
+      Market-level (route-quarter) fact table, nonstop-restricted. HHI,
+      route load factor (T-100-based, corrected 2026-08-10 -- see model
+      docstring for the DB1B/T-100 scale-mismatch bug this fixes),
+      incumbent (non-designated-entrant) average fare.
+    columns:
+      - name: origin_metro
+        tests: [not_null, not_blank]
+      - name: dest_metro
+        tests: [not_null, not_blank]
+      - name: hhi
+        tests: [not_null]
+    tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments: {combination_of_columns: [origin_metro, dest_metro, year, quarter]}
+      - dbt_utils.expression_is_true:
+          arguments: {expression: "hhi between 0 and 10000"}
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: "route_load_factor is null or route_load_factor between 0 and 2"
+          config:
+            severity: warn
+            # Loose upper bound, not 0-1: individual T-100 rows can have
+            # PASSENGERS > SEATS (190 rows, 0.0057%, cause unknown -- see
+            # PROGRESS.md/README) which can push a route-quarter aggregate
+            # slightly over 1.0. warn, not error, consistent with how that
+            # underlying anomaly is already handled elsewhere.
+
+  - name: dim_route
+    description: Route dimension, nonstop-restricted, snapshotted (snapshots/dim_route_snapshot.sql).
+    columns:
+      - name: route_id
+        tests: [not_null, unique]
+      - name: origin_metro
+        tests: [not_null, not_blank]
+      - name: dest_metro
+        tests: [not_null, not_blank]
+
+  - name: dim_carrier
+    description: Carrier dimension, from stg_db1b_market's verified tk_carrier universe.
+    columns:
+      - name: carrier
+        tests: [not_null, not_blank, unique]
