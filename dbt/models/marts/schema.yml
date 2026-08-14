@@ -35,6 +35,11 @@ models:
         tests: [not_null]
       - name: is_clean_cohort
         tests: [not_null]
+      - name: duration_group
+        tests:
+          - not_null
+          - accepted_values:
+              arguments: {values: ['sustained', 'transient', 'intermediate']}
     tests:
       - dbt_utils.unique_combination_of_columns:
           arguments: {combination_of_columns: [origin_metro, dest_metro, entrant_carrier, entry_year, entry_quarter]}

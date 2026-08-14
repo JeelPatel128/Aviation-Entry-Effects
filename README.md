@@ -18,6 +18,40 @@ fares in general. Any summary of this project should say so; "entry
 effects on fares" without qualification is no longer an accurate
 description of what's being measured.
 
+**Refined further, 2026-08-10** (Module 3 human-gate, second round): not
+every detected entry event turns out to be the same kind of event.
+Roughly a quarter of clean entry events don't sustain even minimal
+passenger volume through the following year — consistent with real
+airline network behavior (seasonal leisure-route launches and rapid
+exits from underperforming routes), not a data or rule defect; a
+market-size floor added the same round ruled out the alternative
+explanation (thin/nonexistent markets), since the pattern persists even
+in large, well-established markets. Module 3/4 now report **sustained**
+and **transient** entry as separate findings, plus the pooled estimate
+with a stated composition caveat, rather than treating all detected
+entries as one homogeneous phenomenon. See the amendment log and Module
+4 in the build plan.
+
+**Methodological limitation, stated here rather than at write-up time:**
+sustained/transient group assignment uses *post-entry* information (does
+the entrant still have volume 2-4 quarters later) — it is not an
+exogenous, pre-treatment characteristic. This makes the split
+**descriptive heterogeneity by realized entry duration**, not a causal
+design with duration assigned independently of outcomes. Any framing of
+"sustained entry produces a larger fare effect" needs to carry this
+caveat: it is a comparison across two realized groups, not a randomized
+or quasi-randomized contrast on duration itself.
+
+**Carrier concentration, a headline limitation, not a footnote.**
+Frontier (F9) and Spirit (NK) account for 289 of 319 clean entry events
+(91%). **This is effectively a study of Frontier and Spirit nonstop
+entry, not LCC entry in general.** Southwest has 4 clean events, Allegiant
+2, Sun Country 1, Breeze 20 (of which 17 sustained) — the small-n
+carriers are kept and their counts reported, but **the sample cannot
+support carrier-specific inference for any of them individually**,
+Southwest included: 4 events is not enough to say anything about "the
+Southwest Effect" one way or the other.
+
 See `aviation_entry_effects_build_plan.md` for full scope and
 `PROGRESS.md` for build status, design decisions, and their reasoning.
 

@@ -8,9 +8,9 @@ This file is the memory across context resets. Trust it over recollection.
 | # | Module | Status |
 |---|---|---|
 | 1 | Data acquisition and landing | Local ingestion complete (357/358 periods; 1 genuinely not-yet-published). ±5% published-record-count criterion waived and replaced 2026-08-10 (see amendment log) — that blocker is resolved. BigQuery load still blocked on GCP — not PASSED yet. |
-| 2 | dbt modeling layer | Staging + intermediate + marts (nonstop-restricted, per the 2026-08-10 decision) all green (`dbt build`: 102 pass / 4 warn / 0 error, 106 tests). Includes the `stg_t100_segment` fix and the full empty-string sweep (2026-08-10, see amendment log). BigQuery cutover still blocked on GCP. |
-| 3 | Entry event construction | IN_PROGRESS — `fct_entry_events` built and tested (371 clean-cohort events, 18 distinct entry quarters), matching + covariate balance run, entry-distribution investigated (found and flagged an unresolved sustention issue, see below). **Stopped at the human gate** — 15-event hand-validation sample presented, awaiting the user's check before proceeding. |
-| 4 | Causal estimation | NOT_STARTED — explicitly not started per instruction; blocked on Module 3's human gate. |
+| 2 | dbt modeling layer | Staging + intermediate + marts (nonstop-restricted, per the 2026-08-10 decision) all green (`dbt build`: 103 pass / 4 warn / 0 error, 107 tests). Includes the `stg_t100_segment` fix and the full empty-string sweep (2026-08-10, see amendment log). BigQuery cutover still blocked on GCP. |
+| 3 | Entry event construction | **Human gate PASSED on event validity (2026-08-10, second round).** `fct_entry_events` final: 498 raw / 319 clean-cohort events / 17 quarters, market-existence floor applied (≥1 incumbent, ≥500 pre-period passengers), split into `duration_group` (sustained 160/16 quarters, transient 79/**9 quarters — below the 12-quarter floor**, intermediate 80/13 quarters). Matching + covariate balance resolved (SMD 0.000 after fixing a balance-computation bug). Carrier concentration (F9+NK = 91% of clean events) recorded as a headline limitation. **Waiting on the user before Module 4 begins** — GCP/Census key also still pending. |
+| 4 | Causal estimation | NOT_STARTED — explicitly not started per instruction; Module 3 human gate passed but Module 4 start is still gated on the user. |
 | 5 | LLM extraction and eval | NOT_STARTED |
 | 6 | Decision layer (Streamlit) | NOT_STARTED |
 | 7 | Write-up and repo | NOT_STARTED |
@@ -436,6 +436,114 @@ traceable to the missing market-existence requirement).
 **Edited in:** `dbt/models/marts/fct_entry_events.sql`,
 `dbt/models/marts/schema.yml`, `aviation_entry_effects_build_plan.md`
 (Module 4 sensitivity specifications), this file.
+
+### 2026-08-10 — Module 3, sustained vs. transient entry split (second human-gate round: valid, but two phenomena)
+
+**Before:** all 319 clean-cohort events (post market-existence-floor)
+treated as one homogeneous "entry" phenomenon; Module 4 would have
+pooled them into a single ATT.
+
+**After:** `fct_entry_events.duration_group` classifies every event as
+`sustained` (>=500 passengers at T+2, T+3, and T+4), `transient` (below
+500 at all three), or `intermediate` (neither) — **160 / 79 / 80** of
+319. Not a sample restriction: every event keeps its row regardless of
+group. Module 4 (build plan, Step 3c) estimates sustained and transient
+separately and reports the pooled ATT alongside with a stated caveat,
+rather than pooling silently.
+
+**Why — the second gate passed on validity but surfaced a composition
+problem:** the hand-validation sample confirmed these are real entry
+events (unlike round one), but a real share (~25%) don't sustain past
+T+1 even in large, well-established markets — PHX→MSP (47,506 pre-period
+passengers, 7 incumbents) drops to 0 by T+2, ruling out "thin market"
+as the explanation (the market-existence floor added the same round
+didn't touch this rate: 24.8% vs. 27.8% pre-floor). Pooled, this would
+produce an event-study coefficient that appears to fade over the
+horizon where the fade is actually **composition** (transient entrants
+dropping out of the "still treated" population) rather than incumbents
+recovering their pricing power — the exact artifact the build plan's
+cohort-count panel exists to expose, except here it would be baked
+inside a single pooled estimate rather than visible beside it.
+
+**Restriction was considered and rejected.** Dropping transient events
+(instead of estimating them separately) was the alternative — rejected
+because it would discard the finding itself: that short-lived entry is
+a real, distinct, econometrically countable phenomenon in this data,
+not noise to filter out. "Transient entry moves fares little, sustained
+entry produces a persistent decline" is a reportable finding either way;
+restricting the sample to only sustained entry would foreclose ever
+finding that out.
+
+**Carrier breakdown by group** (see `PROGRESS.md`'s Module 3 section
+below for the full table): Frontier (F9) is disproportionately
+transient relative to Spirit (NK) — 29.4% of F9's clean events are
+transient vs. 24.6% of NK's. JetBlue (B6) stands out in the other
+direction: 17 of its 20 clean events (85%) are sustained, 0 transient.
+Sample sizes for G4/MX/SY/WN are too small (1-4 events) to support any
+carrier-specific claim about this, including for Southwest.
+
+**Correlate found, reported not over-interpreted:** transient events
+skew toward longer routes (median distance 1,149 mi vs. 973-982 for the
+other two groups; 70% of transient events fall in distance deciles
+7-10) — a real pattern, not a strong deterministic one (plenty of
+short-haul transient events and long-haul sustained ones exist too).
+Pre-period market size and incumbent count show only weak/no separation
+across groups (transient median pre-period pax is somewhat lower —
+10,189 vs. 18,074/22,445 — but with heavy overlap, consistent with the
+market-size floor not fixing this).
+
+**Cohort-quarter floor, checked per group, not glossed over:**
+sustained 16 quarters, intermediate 13, **transient 9 — below the
+12-quarter Module 3 floor.** Stated plainly per instruction, not worked
+around. The transient ATT(g,t) in Module 4 should be read as resting on
+fewer cohorts than the other two groups, not as invalid.
+
+**Methodological limitation, written into README now:** group
+assignment uses post-treatment information (does the entrant still have
+volume 2-4 quarters after entry) — this is descriptive heterogeneity by
+realized entry duration, not exogenous assignment to duration. Any
+"sustained vs. transient" finding in the eventual write-up needs this
+caveat attached, not added retroactively.
+
+**Triggered by:** direct user instruction, following the second
+human-gate round (gate passed on event validity; this addresses the
+composition problem it surfaced).
+**Edited in:** `dbt/models/marts/fct_entry_events.sql` (new
+`duration_group` column and `pax_t_plus_2/3/4`), `dbt/models/marts/schema.yml`,
+`aviation_entry_effects_build_plan.md` (Module 4 Step 3c, designated-
+entrants concentration note), `README.md` (methodological limitation,
+carrier concentration), this file.
+
+### 2026-08-10 — Module 3, covariate-balance SMD: computation bug found and fixed, not a matching failure
+
+**Before:** reported post-match SMD on distance decile as -0.111
+(outside the conventional ±0.1 band) despite distance decile being one
+of the four **exactly**-matched covariates.
+
+**After:** diagnosed before "fixing" by tightening anything — an exactly
+-matched categorical covariate should show SMD = 0 after matching by
+construction, so a nonzero value meant the balance *computation* was
+wrong, not the match. Root cause: the prior calculation pooled every
+treated unit's matched controls into one **deduplicated set per
+cohort** before computing the control mean — a control matched to many
+treated units counted once, the same as a control matched to only one,
+breaking the equal per-treated-unit weighting that exact matching
+actually guarantees. Recomputed with proper pair-weighting (each treated
+unit's own matched-control mean averaged in, one contribution per
+treated unit): **distance SMD after matching = 0.000 in every cohort,
+volume-decile SMD after matching = 0.000 in every cohort** (both exactly
+matched covariates, as they should be).
+
+**Not tightened, because there was nothing to tighten** — the matching
+itself was always exact on this covariate; only the balance report was
+wrong. Recorded here per instruction ("do not leave it flagged and
+unaddressed") rather than left as an open item.
+
+**Triggered by:** direct user instruction to resolve the −0.111 finding
+from the prior round's matching report.
+**Edited in:** this file (analysis script itself is ad hoc, not
+committed — same convention as the differential-drop-rate and funnel
+analyses elsewhere in this project).
 
 ---
 

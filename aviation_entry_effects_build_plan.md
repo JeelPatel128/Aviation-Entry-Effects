@@ -82,6 +82,15 @@ The 500-passenger floor on a 10% sample means roughly 5,000 real passengers per 
 
 Designated entrants: Southwest (WN), Spirit (NK), Frontier (F9), Allegiant (G4), Sun Country (SY), Breeze (MX), JetBlue (B6). Treat JetBlue separately in a robustness check since its positioning is contested.
 
+> **Measured 2026-08-10** (see `PROGRESS.md`): on the final clean-cohort
+> sample (319 events), Frontier and Spirit alone account for 289 (91%).
+> Southwest has 4 events, Allegiant 2, Sun Country 1, Breeze 20. **This
+> is effectively a study of Frontier and Spirit entry, not LCC entry
+> generally** — stated as a headline limitation (README), not left
+> implicit. The small-n carriers are kept, not dropped, but the sample
+> cannot support individual carrier inference for any of them, including
+> Southwest — 4 events is not enough to speak to "the Southwest Effect."
+
 **Never-treated control pool.** Routes with no LCC presence at any point in the window. This pool shrinks over time, which is itself a finding worth mentioning.
 
 > **Amended 2026-08-10**: comparison group is **not-yet-treated**
@@ -317,6 +326,46 @@ across a structural break like COVID is a stronger robustness result than
 anything else in this plan; disagreement is a finding to report, not a
 failure to hide or paper over by pooling. Do not present a single pooled
 ATT without showing the split first.
+
+**Step 3c: Split estimation by entry duration — sustained vs. transient.**
+**Added 2026-08-10** (see `PROGRESS.md`, "Module 3, sustained vs
+transient entry split"): the treatment rule as validated (Module 3 human
+gate, second round) produces real entry events that split into two
+economically distinct phenomena. `fct_entry_events.duration_group`
+('sustained': entrant carries >=500 passengers at T+2, T+3, and T+4;
+'transient': below 500 at all three; 'intermediate': neither) — measured
+on the final sample: 160 sustained / 79 transient / 80 intermediate (of
+319 clean events).
+
+Run the full Callaway-Sant'Anna estimation separately on sustained and
+transient entry, and report the pooled ATT alongside, not instead. This
+is not a robustness check on the same estimand — it's a test of whether
+incumbents respond differently to entry they expect to persist versus
+entry they expect to be temporary (accommodation vs. deterrence). "Short-
+lived entry moves fares little, sustained entry produces a persistent
+decline" is a stronger, more interesting result than one pooled number,
+if that's what the data shows — report whatever it actually shows.
+
+**Stated limitation, not deferred to write-up:** group assignment uses
+post-entry information (whether the entrant is still present 2-4
+quarters later), so this is descriptive heterogeneity by realized entry
+duration, not a causal design with duration exogenously assigned. See
+`README.md`.
+
+**Cohort-quarter floor, checked plainly:** sustained clears it (16
+quarters); intermediate clears it (13); **transient does not (9
+quarters, below the 12-quarter Module 3 floor)**. The transient ATT(g,t)
+estimate should be read with that in mind — fewer cohorts means less
+robustness to any one cohort behaving unusually, not that the estimate
+is invalid, but it's a real difference in how much weight to put on it
+relative to the sustained group's estimate.
+
+An intermediate-restriction alternative (dropping transient events
+instead of estimating them separately) was considered and rejected: it
+would have discarded the finding itself (that transient entry exists and
+is economically distinct) rather than reporting it, and per Module 3's
+instruction not to filter the sample further this round, all three
+groups keep their rows.
 
 **Step 4: Robustness.**
 - Placebo test: assign fake entry dates two years before actual entry, re-estimate, expect null

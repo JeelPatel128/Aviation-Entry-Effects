@@ -43,6 +43,20 @@
   every event meeting the entry + market-existence rule, not just clean
   ones, so the raw-vs-clean gap stays visible rather than silently
   filtered before this table exists.
+
+  duration_group (added 2026-08-10, second human-gate round -- see
+  amendment log "Module 3, sustained vs transient entry split"): the
+  sample is NOT restricted on this -- every event keeps its row
+  regardless of group. 'sustained' = entrant at or above 500 passengers
+  at T+2, T+3, AND T+4. 'transient' = below 500 at T+2, T+3, AND T+4.
+  'intermediate' = anything else (mixed pattern). This is a
+  post-treatment-outcome characteristic of the event, not a pre-treatment
+  covariate -- group assignment uses information that only exists after
+  entry happened, so splitting on it is descriptive heterogeneity by
+  realized entry duration, not exogenous assignment to duration. Module 4
+  estimates sustained and transient separately and reports the pooled
+  ATT alongside, with this caveat attached (see README limitations and
+  the build plan, Module 4).
 #}
 
 {% set min_pre_period_incumbents = 1 %}
@@ -114,7 +128,10 @@ with_windows as (
         lag(passengers, 2) over w as pax_t_minus_2,
         lag(passengers, 3) over w as pax_t_minus_3,
         lag(passengers, 4) over w as pax_t_minus_4,
-        lead(passengers, 1) over w as pax_t_plus_1
+        lead(passengers, 1) over w as pax_t_plus_1,
+        lead(passengers, 2) over w as pax_t_plus_2,
+        lead(passengers, 3) over w as pax_t_plus_3,
+        lead(passengers, 4) over w as pax_t_plus_4
     from panel
     window w as (partition by origin_metro, dest_metro, carrier order by quarter_index)
 
@@ -126,7 +143,8 @@ candidate_events as (
         origin_metro, dest_metro, carrier as entrant_carrier,
         year as entry_year, quarter as entry_quarter, quarter_index,
         passengers as entry_quarter_passengers, pax_t_plus_1 as entry_plus_1_passengers,
-        pax_t_minus_4, pax_t_minus_3, pax_t_minus_2, pax_t_minus_1
+        pax_t_minus_4, pax_t_minus_3, pax_t_minus_2, pax_t_minus_1,
+        pax_t_plus_2, pax_t_plus_3, pax_t_plus_4
     from with_windows
     where quarter_index > 4
       and pax_t_minus_1 = 0 and pax_t_minus_2 = 0 and pax_t_minus_3 = 0 and pax_t_minus_4 = 0
@@ -199,9 +217,17 @@ select
     c.pax_t_minus_3,
     c.pax_t_minus_2,
     c.pax_t_minus_1,
+    c.pax_t_plus_2,
+    c.pax_t_plus_3,
+    c.pax_t_plus_4,
     p.pre_period_total_pax,
     p.pre_period_incumbent_count,
-    (c.within_window and c.pre_period_clean and c.post_period_clean) as is_clean_cohort
+    (c.within_window and c.pre_period_clean and c.post_period_clean) as is_clean_cohort,
+    case
+        when c.pax_t_plus_2 >= 500 and c.pax_t_plus_3 >= 500 and c.pax_t_plus_4 >= 500 then 'sustained'
+        when c.pax_t_plus_2 < 500 and c.pax_t_plus_3 < 500 and c.pax_t_plus_4 < 500 then 'transient'
+        else 'intermediate'
+    end as duration_group
 from clean_cohort_flag c
 left join pre_period_stats p
     on c.origin_metro = p.origin_metro and c.dest_metro = p.dest_metro
