@@ -21,3 +21,11 @@ scipy
 statsmodels
 linearmodels
 honestdid
+rpy2       # calls R's HonestDiD reference implementation for l_vec cases
+           # (multi-period averaging) the PyPI honestdid==0.1.1 package
+           # cannot handle -- see PROGRESS.md amendment log. Requires R
+           # (brew install r) plus the R packages HonestDiD, CVXR, Rglpk,
+           # clarabel, highs -- NOT pip-installable, see amendment log for
+           # the full system-dependency chain (glpk, cmake, rust via brew).
+pyfixest   # Sun & Abraham (2021) interaction-weighted estimator, Module 4
+           # Step 4 robustness check

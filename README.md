@@ -43,35 +43,68 @@ one where the entrant left for good produces a coefficient that
 describes neither. Module 4 estimates all three groups separately and
 reports the pooled estimate with a stated composition caveat.
 
-**Module 4, Steps 1-3 run and reconciled 2026-08-10 to 2026-08-13:**
+**Module 4, Steps 1-4 run and reconciled 2026-08-10 to 2026-08-14:**
 sustained entry produces a large, mostly-significant near-term incumbent
-fare decline (roughly -$10 to -$25 real 2015 dollars, persisting through
-~6 quarters); transient shows no near-term effect and a significant
-positive rebound by +4/+8 (the incumbent regaining, and apparently
-overshooting, its prior pricing position once the entrant is confirmed
-gone); seasonal is weak and mostly non-significant throughout, consistent
-with intermittent competition producing a weaker, less consistent
-response. **Pre-trends are not flat in any specification** — reported as
-found, not re-specified to look better.
+fare decline (peak roughly -$22 real 2015 dollars at relative period 2,
+fading by relative period 8); transient shows no near-term effect and a
+significant positive rebound by +4/+8 (the incumbent regaining, and
+apparently overshooting, its prior pricing position once the entrant is
+confirmed gone); seasonal is weak and mostly non-significant throughout,
+consistent with intermittent competition producing a weaker, less
+consistent response. This near-term path is corroborated by a genuinely
+independent estimator (Sun & Abraham 2021, interaction-weighted, via
+`pyfixest`), by leave-one-carrier-out, and by re-deriving the entry
+events under four alternative entry-detection and market-size thresholds
+— all reproduce the same shape. See `PROGRESS.md` Round 10 for the full
+detail.
 
-**The pooled "overall" ATT is not the headline number.** It was found to
-average a cohort's entire *observed* post-treatment history unweighted by
-how many periods that is — a handful of small, early cohorts with 30+
-quarters of follow-up dominate it with a thin, later-period-positive tail
-that has nothing to do with the near-term effect of entry. The near-term
-event-study coefficients above are what's reported instead; see
-`PROGRESS.md` for the full reconciliation.
+**The pooled "overall" ATT is not the headline number, and the reason
+now goes further than "diluted."** It averages a cohort's entire
+*observed* post-treatment history unweighted by how many periods that
+is — a handful of small, early cohorts with 30+ quarters of follow-up
+dominate it with a thin, later-period-positive tail. Checking directly
+(Round 10 Item 1): sustained-group entrant presence holds near 100%
+through relative period +4 (by construction), erodes to 72.7% by +10,
+and **never again exceeds 70% for the remaining 27 quarters of observed
+horizon** — from roughly +11 onward, a third to more than half of the
+nominally "still treated" cells have no entrant present at all. **Those
+long-horizon cells substantially do not measure the treatment's effect
+at all, not merely a diluted or delayed version of it.** The near-term
+(relative periods 0-8) event-study coefficients are what this project
+reports as the finding.
+
+**Pre-trends are not flat, stated precisely rather than in either
+direction of overstatement.** Pre-period coefficients alternate in sign
+rather than drifting monotonically in any of the three groups (6 of 12
+pre-period coefficients across the three groups are individually
+significant), which on its own would be consistent with pure noise
+around a flat trend. **A formal joint test of each group's four
+pre-period coefficients says otherwise for two of the three: it rejects
+flatness for sustained (p=0.0034) and transient (p<0.0001), and is
+borderline for seasonal (p=0.0521).** This is real, statistically
+detectable pre-period instability that does not point in a single,
+correctable direction — it widens legitimate uncertainty about the
+parallel-trends assumption rather than indicating a specific bias to
+adjust for. A placebo test (fake entry 8 quarters early) independently
+confirms this: it is not a clean null, with significant coefficients
+appearing in the run-up to the real entry date.
 
 **Robustness is not yet established — this is the headline caveat, not
 an appendix item.** A Rambachan-Roth (2023) relative-magnitudes
-sensitivity analysis on the sustained-entry finding gives a breakdown
-value of **M̄*≈0.41**: the finding stops being distinguishable from zero
-once an allowed post-treatment parallel-trends violation reaches only
-~41% of the size of the single largest observed pre-period deviation —
-well under the conventional M̄=1 benchmark. Combined with pre-trends
-already not being flat, **the sustained-entry finding should currently
-be read as suggestive, not established.** Step 4 (robustness) has not
-yet been run.
+sensitivity analysis, cross-validated against R's reference `HonestDiD`
+implementation via `rpy2` (agrees with the Python `honestdid` package to
+three significant figures), gives breakdown values of **M̄*=0.40
+(on-impact), 0.35 (peak effect, relative period 2), and 0.15 (average
+over relative periods 0-8)** — all well under the conventional M̄=1
+benchmark, and **the multi-period average is the least robust of the
+three, not the most**: an adversarial parallel-trends violation has more
+periods to accumulate bias against a 9-period average than against any
+single relative period, so averaging does not buy robustness here even
+though it shrinks the standard error. Combined with the joint pre-trend
+rejection and the non-null placebo test, **the sustained-entry finding's
+near-term point estimate is robust to estimator, sample, and threshold
+choice; its statistical significance under a parallel-trends violation
+is not, and should currently be read as suggestive, not established.**
 
 **Methodological limitation, stated here rather than at write-up time:**
 sustained/transient group assignment uses *post-entry* information (does

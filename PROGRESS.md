@@ -10,7 +10,7 @@ This file is the memory across context resets. Trust it over recollection.
 | 1 | Data acquisition and landing | Local ingestion complete (357/358 periods; 1 genuinely not-yet-published). ±5% published-record-count criterion waived and replaced 2026-08-10 (see amendment log) — that blocker is resolved. BigQuery load still blocked on GCP — not PASSED yet. |
 | 2 | dbt modeling layer | Staging + intermediate + marts complete (nonstop-restricted, per the 2026-08-10 decision) — `fct_route_carrier_quarter`, `fct_route_quarter`, `dim_route` (+ snapshot), `dim_carrier` added 2026-08-10 (were missing). `dbt build`: 135 pass / 4 warn / 0 error, 139 tests. BigQuery cutover still blocked on GCP. |
 | 3 | Entry event construction | **Human gate PASSED on event validity (2026-08-10).** `fct_entry_events` final: 498 raw / 319 clean-cohort events / 17 quarters. **Primary grouping is now three-way (2026-08-13): sustained (160/16 quarters), seasonal (69/11 — below floor), transient (90/10 — below floor)** — the binary split was superseded once the seasonality diagnostic showed the "non-sustained" bucket mixed two distinct phenomena (on/off recurring service vs. permanent exit). Carrier concentration (F9+NK = 91%) and the F9-vs-NK transient-rate non-difference (z=0.92, p=0.36) both recorded correctly. |
-| 4 | Causal estimation | **IN_PROGRESS — Steps 1-3 run, reconciled, and reported (2026-08-13), stopped before Step 4 per instruction.** Headline: sustained entry produces a large, mostly-significant near-term fare decline (~-$10 to -$25 through +6 quarters); transient shows no near-term effect and a significant positive rebound at +4/+8; seasonal is weak and noisy throughout. **The "simple, overall" ATT is not used as a headline number** — diagnosed and confirmed (not a bug) to average over each cohort's *entire* observed post-treatment horizon unweighted by period count, which a thin, positive, long-horizon tail for the earliest cohorts dominates; the near-term event study is what's reported instead. TWFE (+7.00) disagrees in *sign* with the near-term pooled C&S estimate (-4.05) — not vindicated by numerically resembling C&S's *own* similarly-diluted full-horizon average (+8.65). **Rambachan-Roth breakdown value M̄*≈0.41** (sustained, on-impact effect) — a low bar, meaning the finding is not robust to even a modest relative parallel-trends violation; elevated to the headline caveat, not a robustness footnote. Incumbent-count rematch (worst-imbalanced covariate, SMD 0.235) did not improve pre-trends, ruling it out as the leading explanation. Waiting on the user before Step 4. |
+| 4 | Causal estimation | **Steps 1-4 run, reconciled, and reported (2026-08-13/14).** Headline: sustained entry produces a large, mostly-significant near-term fare decline (peak ~-$22 at relative period 2, fading by +8); transient shows no near-term effect and a significant positive rebound at +4/+8; seasonal is weak and noisy throughout. **The "simple, overall" ATT is not used as a headline number** — confirmed to average each cohort's entire observed post-treatment horizon unweighted, dominated by a long-horizon tail where entrant presence has decayed to a 43-70% band (Round 10 Item 1) — those cells substantially do not measure ongoing treatment. **Rambachan-Roth breakdown values, cross-validated via both the Python `honestdid` package and R's reference `HonestDiD` (via rpy2, agree to 3 sig figs): on-impact 0.40, peak 0.35, 0-8 average 0.15 — all well under M̄=1, average is the *least* robust of the three.** Joint pre-trend Wald test: rejects flatness for sustained (p=0.0034) and transient (p<0.0001), borderline for seasonal (p=0.0521); 6/12 individual pre-period coefficients significant. Step 4: placebo test not a clean null (real pre-period instability, consistent with the joint-test rejection); Sun-Abraham estimator closely cross-validates the near-term C&S path; leave-one-out and 4 alternative entry/market-size thresholds all reproduce the same near-term negative path and the same overall-ATT dilution artifact. **Net: near-term point estimate is robust across estimator/sample/threshold; statistical robustness to parallel-trends violation is not established.** Full detail: `PROGRESS.md` Round 10. |
 | 5 | LLM extraction and eval | NOT_STARTED |
 | 6 | Decision layer (Streamlit) | NOT_STARTED |
 | 7 | Write-up and repo | NOT_STARTED |
@@ -521,6 +521,28 @@ composition problem it surfaced).
 `aviation_entry_effects_build_plan.md` (Module 4 Step 3c, designated-
 entrants concentration note), `README.md` (methodological limitation,
 carrier concentration), this file.
+
+### 2026-08-13 — Module 3, cohort-quarter floor: judgment call, not a statistical threshold
+
+**Clarification, not a change.** The 12-quarter cohort floor stated in the
+build plan and repeated at each group's reporting (sustained 16, seasonal
+11, transient 10) was a **build-plan judgment call about wanting enough
+distinct entry cohorts for the event-study design to look reasonably
+populated across calendar time**, not a derived statistical minimum (not
+a power calculation, not a threshold tied to any specific test's validity
+requirement). Seasonal (11) and transient (10) falling just under it is
+correctly read as a **precision cost** — fewer distinct cohorts means
+more of each group's ATT(g,t) estimate leans on a narrower slice of
+calendar time, which shows up as wider standard errors, not as a
+validity failure or a reason to exclude either group or redesign the
+split. Accepted with this caveat stated plainly wherever the floor is
+mentioned, rather than re-running Module 3 with a looser rule to clear an
+arbitrary line.
+
+**Triggered by:** direct user instruction, Round 10.
+**Edited in:** this file only — no code or acceptance-criteria change,
+since nothing about the underlying rule changed, only how the floor is
+characterized.
 
 ### 2026-08-10 — Module 3, covariate-balance SMD: computation bug found and fixed, not a matching failure
 
@@ -2686,3 +2708,285 @@ value, the case for running Step 4 (particularly the honest-DiD
 sensitivity at additional specifications, and leave-one-carrier-out
 given F9/NK concentration) is stronger now, not weaker, but that's the
 user's call to make with these numbers in hand, not a decision made here.
+
+## Round 10 (2026-08-13/14) — presence decay, honest-DiD horizon fix, joint pre-trend test, Step 4
+
+### Item 1 — sustained-group entrant presence, full horizon: cells stop measuring treatment, not just dilute it
+
+**Full table** (relative period, % of the 160 sustained events with
+entrant passengers >=500 that period, cohorts observed):
+
+| Rel. period | 0-4 | 5 | 6 | 7 | 8 | 9 | 10 | 11-20 | 21-26 | 27-30 | 31-37 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| % present | 100.0 | 96.4 | 87.6 | 78.8 | 82.9 | 78.6 | 72.7 | 43.6-70.9 | 52.7-70.0 | 63.4-67.9 | 50.0-62.1 |
+| n cohorts | 16 | 15 | 15 | 14 | 13 | 12 | 11 | 11 | 11 | 10→8 | 7→1 |
+
+(Full period-by-period table in
+`sustained_presence.py`/`sustained_presence_output.txt`, not reproduced
+cell-by-cell here — the pattern is what matters.)
+
+**Confirmed: presence decays materially past +8, and the drop is not a
+brief dip.** Presence holds near 100% through +4 (mechanically, by
+construction — sustained is *defined* on T+2/T+3/T+4), erodes through
++10 (72.7%), then **never again exceeds 70% for the remaining 27
+quarters of observed horizon**, spending most of relative periods 11-37
+in a 43-65% band. By period 16, less than half (43.6%) of the sustained
+cohort still has the entrant present at all.
+
+**This changes what the long-horizon cells mean, stated the way the
+finding requires:** from roughly +11 onward, something like a third to
+more than half of the nominally "still treated" cells in the sustained
+group have **zero ongoing entrant competition** — the entrant has
+already dropped below the same 500-passenger floor that defines
+"sustained" in the first place. These are not cells that measure a
+weaker or delayed version of the treatment effect; **they do not measure
+the treatment at all.** The positive long-horizon tail documented in
+Round 9 Item 1 (+10.69 beyond +8, rising to +17.44 beyond +20) is
+therefore not "the incumbent's price response after the market
+re-equilibrates to sustained competition" — a material share of the
+cells contributing to that average are routes where competition already
+ended, and the "positive effect" there is at least partly incumbent
+fares reverting on routes that are no longer competed on, mixed
+indistinguishably with any genuine reversal on routes still
+genuinely contested. This is the upgraded framing: **not "the long-
+horizon estimand is diluted," but "the long-horizon cells substantially
+do not measure entry's competitive effect,"** and it is why the near-
+term (0-8) event study, not the full-horizon "simple" average, is and
+remains this project's headline result.
+
+### Item 2 (highest-value item) — Rambachan-Roth breakdown value, horizon fixed
+
+**Route (1), pin a different `honestdid` PyPI version: foreclosed.**
+Only one version of the package has ever been published to PyPI
+(`0.1.1`) — there is no earlier or later version to pin. Confirmed via
+`pip index versions honestdid`.
+
+**Route (2), call R's reference `HonestDiD` via `rpy2`: this is the
+route that worked, after a real dependency chain.** Full chain, each
+step's outcome stated rather than glossed over:
+- `brew install r` — R 4.6.1, clean bottled install.
+- `pip install rpy2` — clean initially, but its precompiled wheel linked
+  against a hardcoded path to the official CRAN macOS "R.framework"
+  installer's library location, which does not exist on this machine
+  (only the Homebrew R does) — confirmed by the `dlopen` error naming
+  `/Library/Frameworks/R.framework/...4.5-arm64/.../libRblas.dylib`,
+  a path that `ls` confirms doesn't exist. Fixed by forcing a
+  source build against the actual Homebrew R: `pip install --no-binary
+  rpy2-rinterface --force-reinstall rpy2-rinterface` (the native
+  extension lives in `rpy2-rinterface`, not the `rpy2` meta-package).
+- `remotes::install_github("asheshrambachan/HonestDiD")` — failed twice
+  in sequence on missing native toolchains for its solver-backend
+  dependencies, each fixed and reported rather than worked around:
+  `Rglpk` needed system GLPK (`brew install glpk` — fixed, confirmed via
+  `library(Rglpk)` loading cleanly afterward); `CVXR`'s `highs` backend
+  needed `cmake` (`brew install cmake` — fixed, `highs` then built from
+  source cleanly); `CVXR`'s `clarabel` backend is a Rust crate and
+  needed a Rust/Cargo toolchain, which was the last blocker
+  (`brew install rust`, then `clarabel` compiled cleanly). With all
+  three native dependencies resolved, `HonestDiD` installed cleanly
+  (version 0.2.8).
+- Cross-check, not assumed correct on first run: the R implementation's
+  on-impact and peak breakdown values were computed independently of the
+  earlier Python-package run and compared. **On-impact: R = 0.4033 vs.
+  Python = 0.4067. Peak: R = 0.3505 vs. Python = 0.3502.** Agreement to
+  three significant figures on both — the two independent
+  implementations confirm each other, and the earlier Python-only
+  numbers were not an artifact of that specific package.
+
+**Same diagonal-covariance approximation used throughout this project**
+(the `differences` package does not expose the true joint covariance
+matrix across relative periods) — numPrePeriods=4 (relative periods
+-4..-1), numPostPeriods=9 (relative periods 0..8), matching the window
+used everywhere else in Step 4.
+
+**Breakdown values, all three requested targets:**
+
+| Target | Point estimate | SE | Breakdown M̄* |
+|---|---|---|---|
+| On-impact (relative period 0) | -10.92 | 2.99 | **0.403** (R) / 0.407 (Python) |
+| Peak (relative period 2) | -22.24 | 3.67 | **0.351** (R) / 0.350 (Python) |
+| **Average, relative periods 0-8** | -14.77 | 1.52 | **0.149** (R only — this is the value the Python package's `l_vec` bug blocked) |
+
+**This does not land the way the user's hypothesis anticipated, and is
+reported exactly as it lands.** The premise going in was that pinning
+the breakdown value to the on-impact coefficient specifically might be
+"describing the least robust coefficient and generalising it to the
+whole finding" — with peak (2x the on-impact magnitude) or the average
+potentially showing more robustness. **Neither does. The average is the
+*least* robust of the three (M̄*=0.149, well below both single-period
+values), not the most.** The mechanism is not a mystery: relative-
+magnitudes bounds apply period-by-period, so an adversarial confounding
+path has more periods across which to accumulate bias against a 9-period
+average than against any single relative period — a smaller SE from
+averaging does not translate into a higher breakdown value, because the
+thing being bounded (the worst-case bias the confounder can construct)
+scales with the number of periods in the target, not just with the
+target's own precision. **None of the three values (0.403, 0.351, 0.149)
+comes close to M̄=1 — the headline stays "fragile," and averaging over
+the window makes the fragility more pronounced, not less.**
+
+### Item 3 — joint pre-trend test, per group, and the corrected wording
+
+**Formal joint test, run as instructed** (chi-squared Wald statistic on
+the diagonal-covariance-approximated pre-period coefficients, same
+approximation documented in Item 2 and used throughout this project's
+honest-DiD work; W = sum((beta_i/se_i)^2), df = 4 per group):
+
+| Group | W | df | p-value | Individually significant (of 4) |
+|---|---|---|---|---|
+| Sustained | 15.744 | 4 | **0.0034 — rejects** | 1 |
+| Seasonal | 9.389 | 4 | 0.0521 — borderline | 2 |
+| Transient (final) | 25.735 | 4 | **<0.0001 — rejects** | 3 |
+
+**Individual-significance total: 6 of 12, not "two of twelve."** The
+user's proposed count was checked against the actual Round 9 pre-period
+table rather than accepted, and does not match it (sustained 1/4,
+seasonal 2/4, transient 3/4 = 6/12).
+
+**The alternating-not-drifting pattern is real and is confirmed** — none
+of the twelve pre-period coefficients forms a monotonic run in either
+direction within its group, which is what "alternates rather than
+drifts" was pointing at, and that observation stands. **But it is not
+the same claim as "no evidence of directional pre-trend drift," and the
+formal test does not support that stronger claim for two of the three
+groups.** Alternating coefficients are consistent with pure sampling
+noise around a flat trend, but they are equally consistent with a
+non-monotonic true trend (e.g., a level shift concentrated in one or two
+periods, which is exactly what sustained's single significant
+coefficient at -3 and transient's three significant, alternating-sign
+coefficients could reflect) — the joint test is what actually
+distinguishes these, and for sustained and transient it rejects flatness
+outright.
+
+**Corrected wording, adopted for `PROGRESS.md` and `README.md` in place
+of the proposed sentence:** pre-period coefficients alternate in sign
+rather than drifting monotonically in any group, and 6 of the 12
+pre-period coefficients across the three groups are individually
+significant. A formal joint test of each group's four pre-period
+coefficients **rejects flatness for sustained (p=0.0034) and transient
+(p<0.0001), and is borderline for seasonal (p=0.0521).** This is neither
+"no evidence of pre-trend problems" nor "pre-trends are clearly
+violated in a single, interpretable direction" — it is evidence of real,
+statistically detectable pre-period instability whose direction does not
+line up cleanly with the post-period effect, which widens legitimate
+uncertainty about the parallel-trends assumption without pointing to a
+specific directional bias to correct for. Combined with the Item 2
+breakdown values, this is a second, independent line of evidence for the
+same headline conclusion: **the sustained-entry finding is not yet
+robust,** not a contradiction of it.
+
+### Item 5 — Step 4 robustness checks, sustained group primary, every result reported
+
+**(a) Placebo test — fake entry = actual entry - 8 quarters. Not a clean
+null, and reported as such.** Overall (simple) ATT = 12.41 (SE 7.69,
+not significant, p~=0.11). But the fake-post-period event-study
+coefficients are not uniformly null: relative period 7 (fake) is
+significantly positive (12.66, SE 5.78, t=2.19), and relative period -1
+(the period immediately before the fake entry date) is significantly
+negative (-15.44, SE 5.23, t=-2.95). **This is a disagreement with a
+"clean placebo" story, not a footnote to skip past.** It is, however,
+internally consistent with Item 3: the sustained group's joint
+pre-trend test already rejects flatness (p=0.0034), and this placebo
+window (fake+0 through fake+7, i.e., the four real quarters immediately
+before actual entry) is picking up the same real pre-period instability,
+not manufacturing a new problem. The placebo test does not show a clean
+null, and that is additional, independent evidence — on top of Items 2
+and 3 — that this design has a genuine, unresolved parallel-trends
+concern in the run-up to entry.
+
+**(b) Sun-Abraham interaction-weighted estimator — cross-estimator
+agreement, a real robustness pass.** Implemented via `pyfixest`'s
+`SaturatedEventStudy` (`estimator="saturated"` in `pf.event_study`),
+which fits the fully-cohort-interacted specification
+`i(rel_time, first_treated_period, ref=-1)` and aggregates cohort curves
+by treated-route-count shares (the interaction-weighted estimator Sun &
+Abraham propose to fix TWFE's negative-weighting problem — a different
+estimator family from C&S, useful precisely because it isn't the same
+method). The package's own `.aggregate()` convenience method is
+confirmed-buggy on this panel (raises `KeyError` on an
+unbalanced-cohort/period combination — the class is explicitly marked
+beta upstream) and was not silently worked around: a manual
+treated-route-count-weighted aggregation was implemented directly
+instead, using the same weighting logic (shares) the built-in method
+claims to use.
+
+| Rel. period | -4 | -3 | -2 | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Sun-Abraham | 2.09 | -2.74 | 1.83 | -10.08 | -19.88 | -20.44 | -18.72 | -10.53 | -24.50 | -10.55 | -6.84 | 2.80 |
+| C&S (Round 9) | 3.59 | -6.53 | 6.02 | -10.92 | -19.22 | -22.24 | -19.49 | -12.12 | -24.89 | -13.38 | -9.37 | -1.28 |
+
+**Close agreement across a genuinely different estimator, in both the
+near-term negative post-period path (peak near relative period 1-2 at
+about -20, fading by +7/+8) and the alternating, modest-magnitude
+pre-period pattern.** This is real cross-validation of the near-term
+finding, and it is reported as supporting evidence precisely because it
+was checked against an independent implementation rather than assumed to
+agree.
+
+**(c) Leave-one-carrier-out — one disagreement, reported plainly per
+instruction.** Excluding NK (69 events removed, 86 routes remain): the
+near-term event path is negative and if anything *larger* in magnitude
+than the main estimate (relative period 2: -31.08 vs. -22.24 main),
+overall simple ATT -7.59 — **reinforces the finding.** Excluding F9 (60
+events removed, 95 routes remain): the near-term event path (relative
+periods 0-7: -9.17 to -21.34) stays directionally consistent with the
+main finding, but the **overall simple ATT flips sign to +7.23** — a
+genuine disagreement with the main result under this aggregation. This
+is not treated as evidence the finding is wrong: it is the same
+mechanism documented in Round 9 Item 1 (the "simple, overall" ATT
+unweighted-averages each cohort's *entire* observed post-treatment
+horizon, and is dominated by the same thin, positive, long-horizon tail
+that Item 1 of this round shows substantially reflects lapsed
+entrant presence, not ongoing competition) interacting with which
+cohorts survive once F9 (60 of 155 sustained events) is dropped. The
+near-term (0-8) path — the number this project actually reports as the
+finding — stays negative in both leave-one-out specifications.
+
+**(d) Alternative entry-detection thresholds (250, 1000 passengers,
+main = 500) and (e) market-size sensitivity (pre-period floor 2500,
+5000, main = 500) — re-derived from `int_carrier_presence` directly (the
+dbt model hardcodes 500 rather than exposing it as a var), same
+duration-classification and clean-cohort logic held fixed, one parameter
+varied at a time.**
+
+| Specification | n sustained events | Near-term (0-8) event path | Overall simple ATT |
+|---|---|---|---|
+| Entry threshold = 250 | 216 | negative, peaks -18.19 at +2, +0.94 by +8 | **+4.31** |
+| Entry threshold = 1000 | 35 | negative, peaks -21.69 at +3, +8.59 by +8 | +9.06 |
+| Market floor = 2,500 | 145 | negative, peaks -20.42 at +2, +1.08 by +8 | +4.26 |
+| Market floor = 5,000 | 131 | negative, peaks -18.54 at +2, +2.99 by +8 | +6.32 |
+| **Main (500 / 500)** | 160 | negative, peaks -22.24 at +2 | +1.45 |
+
+**Every one of the four alternative specifications reproduces the same
+qualitative shape as the main result** — negative through relative
+period ~7, peak magnitude around relative period 2, fading (and in three
+of four cases turning slightly positive) by relative period 8 — **and
+every one of them also reproduces the overall-simple-ATT sign flip to
+positive.** This is not four separate coincidences: it is the long-
+horizon-dilution mechanism from Round 9 Item 1 (sharpened by this
+round's Item 1 presence-decay finding) showing up under every threshold
+tested, which is itself further confirmation that the mechanism is real
+and not an artifact of the specific 500-passenger cutoff. **The near-
+term finding is robust to both the entry-detection threshold and the
+market-size floor across a 4x-2x-40x range of parameter values; the
+overall-simple-ATT's positive sign is not evidence against the near-term
+finding under any of these specifications** — it is the same known
+artifact, reappearing on schedule.
+
+### Round 10 summary
+
+Two independent new lines of evidence (joint pre-trend rejection,
+placebo-test non-nullity) and one clarified existing one (presence-decay
+showing the long-horizon cells largely don't measure treatment) all
+point the same direction: **the sustained-entry finding's near-term
+event-study path (relative periods 0-8, peak effect around -$20 to -$25
+at relative period 2) is robust across estimator (C&S vs. Sun-Abraham),
+across leave-one-carrier-out, and across a wide range of entry-detection
+and market-size thresholds — but the finding's statistical robustness to
+a parallel-trends violation remains weak (all three Rambachan-Roth
+breakdown values well under M̄=1, with the multi-period average the
+least robust of the three), and the placebo and joint pre-trend tests
+both independently confirm real, unresolved instability in the run-up to
+entry.** Nothing here overturns the near-term point estimate; several
+things here confirm that its statistical significance should not be
+taken as settled.
