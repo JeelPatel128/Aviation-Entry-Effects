@@ -26,29 +26,52 @@ airline network behavior (seasonal leisure-route launches and rapid
 exits from underperforming routes), not a data or rule defect; a
 market-size floor added the same round ruled out the alternative
 explanation (thin/nonexistent markets), since the pattern persists even
-in large, well-established markets. **Primary grouping is binary:
-sustained vs. non-sustained** entry (near-identical group sizes, both
-clear the cohort-quarter floor the three-way split's "transient" group
-alone does not). The non-sustained group further splits into two
-descriptive subtypes on inspection: **transient** (drops and stays
-below threshold) and **seasonal** (~86% of the "intermediate" residual
-category shows a recurring below-in-winter/above-in-summer pattern, or
-the reverse for winter-leisure markets like Caribbean/Florida routes —
-real recurring service, not failed entry). Module 4 estimates sustained
-and non-sustained separately and reports the pooled estimate with a
-stated composition caveat, rather than treating all detected entries as
-one homogeneous phenomenon. See the amendment log and Module 4 in the
-build plan.
+in large, well-established markets.
 
-**Module 4, Steps 1-3 run 2026-08-10:** the near-entry event study shows
-sustained entry producing a large, mostly-significant incumbent fare
-decline (roughly -$10 to -$25 real 2015 dollars, persisting through
-~6 quarters); non-sustained entry shows no near-term effect and a later
-positive rebound (consistent with the incumbent regaining pricing power
-once the entrant leaves). **Pre-trends are not flat in any
-specification** — reported as found, not re-specified to look better;
-see `PROGRESS.md` for the full coefficient table. Stopped before Step 4
-(robustness) per instruction.
+**Primary grouping is three-way (2026-08-13, superseding an initial
+binary split)**: **sustained** (entrant volume holds through +4
+quarters), **seasonal** (~86% of the original "intermediate" residual —
+entrant volume cycles on and off roughly annually, confirmed directly by
+its entrant-presence rate: ~100% at entry, dropping to ~12-30% at
+alternating quarters, rising again the following year — real recurring
+leisure-season service, not failed entry), and **transient** (drops and
+stays below threshold permanently). The binary split (sustained vs.
+"non-sustained") was tried first and abandoned once the seasonality
+diagnostic showed "non-sustained" was mixing two economically distinct
+phenomena — pooling a route where the entrant returns every summer with
+one where the entrant left for good produces a coefficient that
+describes neither. Module 4 estimates all three groups separately and
+reports the pooled estimate with a stated composition caveat.
+
+**Module 4, Steps 1-3 run and reconciled 2026-08-10 to 2026-08-13:**
+sustained entry produces a large, mostly-significant near-term incumbent
+fare decline (roughly -$10 to -$25 real 2015 dollars, persisting through
+~6 quarters); transient shows no near-term effect and a significant
+positive rebound by +4/+8 (the incumbent regaining, and apparently
+overshooting, its prior pricing position once the entrant is confirmed
+gone); seasonal is weak and mostly non-significant throughout, consistent
+with intermittent competition producing a weaker, less consistent
+response. **Pre-trends are not flat in any specification** — reported as
+found, not re-specified to look better.
+
+**The pooled "overall" ATT is not the headline number.** It was found to
+average a cohort's entire *observed* post-treatment history unweighted by
+how many periods that is — a handful of small, early cohorts with 30+
+quarters of follow-up dominate it with a thin, later-period-positive tail
+that has nothing to do with the near-term effect of entry. The near-term
+event-study coefficients above are what's reported instead; see
+`PROGRESS.md` for the full reconciliation.
+
+**Robustness is not yet established — this is the headline caveat, not
+an appendix item.** A Rambachan-Roth (2023) relative-magnitudes
+sensitivity analysis on the sustained-entry finding gives a breakdown
+value of **M̄*≈0.41**: the finding stops being distinguishable from zero
+once an allowed post-treatment parallel-trends violation reaches only
+~41% of the size of the single largest observed pre-period deviation —
+well under the conventional M̄=1 benchmark. Combined with pre-trends
+already not being flat, **the sustained-entry finding should currently
+be read as suggestive, not established.** Step 4 (robustness) has not
+yet been run.
 
 **Methodological limitation, stated here rather than at write-up time:**
 sustained/transient group assignment uses *post-entry* information (does

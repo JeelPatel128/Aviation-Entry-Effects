@@ -9,8 +9,8 @@ This file is the memory across context resets. Trust it over recollection.
 |---|---|---|
 | 1 | Data acquisition and landing | Local ingestion complete (357/358 periods; 1 genuinely not-yet-published). ±5% published-record-count criterion waived and replaced 2026-08-10 (see amendment log) — that blocker is resolved. BigQuery load still blocked on GCP — not PASSED yet. |
 | 2 | dbt modeling layer | Staging + intermediate + marts complete (nonstop-restricted, per the 2026-08-10 decision) — `fct_route_carrier_quarter`, `fct_route_quarter`, `dim_route` (+ snapshot), `dim_carrier` added 2026-08-10 (were missing). `dbt build`: 135 pass / 4 warn / 0 error, 139 tests. BigQuery cutover still blocked on GCP. |
-| 3 | Entry event construction | **Human gate PASSED on event validity (2026-08-10).** `fct_entry_events` final: 498 raw / 319 clean-cohort events / 17 quarters. Primary grouping is now binary: sustained (160/16 quarters) vs. non-sustained (159/13 quarters); three-way split kept as secondary (transient 79/**9 quarters, below the floor**; intermediate 80/13, ~86% of it recurring seasonal service). Carrier concentration (F9+NK = 91%) and the F9-vs-NK transient-rate non-difference (z=0.92, p=0.36) both recorded correctly. |
-| 4 | Causal estimation | **IN_PROGRESS — Steps 1-3 run and reported, stopped before Step 4 (robustness) per instruction.** TWFE naive estimate has the wrong sign (+7.00, fares "rising"); Goodman-Bacon shows forbidden (already-treated-control) comparisons average -4.94 vs. clean comparisons +0.90 — the contamination story, though the exact weight split is a documented approximation (no Bacon package exists on PyPI). Callaway-Sant'Anna (not-yet-treated controls): near-entry event-study shows sustained entry producing a large, mostly-significant fare decline (~-$10 to -$25) through +6 quarters; non-sustained shows no near-term effect and a later positive rebound. **Pre-trends are not flat in any specification — stated, not hidden.** Waiting on the user before Step 4. |
+| 3 | Entry event construction | **Human gate PASSED on event validity (2026-08-10).** `fct_entry_events` final: 498 raw / 319 clean-cohort events / 17 quarters. **Primary grouping is now three-way (2026-08-13): sustained (160/16 quarters), seasonal (69/11 — below floor), transient (90/10 — below floor)** — the binary split was superseded once the seasonality diagnostic showed the "non-sustained" bucket mixed two distinct phenomena (on/off recurring service vs. permanent exit). Carrier concentration (F9+NK = 91%) and the F9-vs-NK transient-rate non-difference (z=0.92, p=0.36) both recorded correctly. |
+| 4 | Causal estimation | **IN_PROGRESS — Steps 1-3 run, reconciled, and reported (2026-08-13), stopped before Step 4 per instruction.** Headline: sustained entry produces a large, mostly-significant near-term fare decline (~-$10 to -$25 through +6 quarters); transient shows no near-term effect and a significant positive rebound at +4/+8; seasonal is weak and noisy throughout. **The "simple, overall" ATT is not used as a headline number** — diagnosed and confirmed (not a bug) to average over each cohort's *entire* observed post-treatment horizon unweighted by period count, which a thin, positive, long-horizon tail for the earliest cohorts dominates; the near-term event study is what's reported instead. TWFE (+7.00) disagrees in *sign* with the near-term pooled C&S estimate (-4.05) — not vindicated by numerically resembling C&S's *own* similarly-diluted full-horizon average (+8.65). **Rambachan-Roth breakdown value M̄*≈0.41** (sustained, on-impact effect) — a low bar, meaning the finding is not robust to even a modest relative parallel-trends violation; elevated to the headline caveat, not a robustness footnote. Incumbent-count rematch (worst-imbalanced covariate, SMD 0.235) did not improve pre-trends, ruling it out as the leading explanation. Waiting on the user before Step 4. |
 | 5 | LLM extraction and eval | NOT_STARTED |
 | 6 | Decision layer (Streamlit) | NOT_STARTED |
 | 7 | Write-up and repo | NOT_STARTED |
@@ -2478,3 +2478,211 @@ project) reading the dbt-materialized `fct_route_quarter` /
 tested Module 4 pipeline. That formalization is real remaining work, not
 done here; this round produced the numbers for review, per instruction
 to stop after Step 3 and report before Step 4 (robustness).
+
+---
+
+## Round 9 (2026-08-13) — ATT reconciliation, three-way split, honest DiD, corrections
+
+### Item 1 — ATT reconciliation: mechanism found, not a bug
+
+Diagnosed by reading the `differences` package's own source
+(`aggregate.py`), not by guessing. `simple` (overall) aggregation does
+correctly restrict to post-treatment cells (`filter_ntl(ntl=ntsl,
+post=True)`) — the earlier suspicion that it might silently include
+pre-period cells was wrong. The real mechanism, confirmed both in source
+and numerically: `cohort_agg` computes, for each cohort, the **unweighted
+mean of every post-treatment ATT(g,t) cell that cohort has data for** —
+`att = np.mean(get_att_from_ntl(post_cohort_ntl))`, no discounting for
+how many periods that is. Early cohorts (e.g. 2016 Q1) have 30+ observed
+post-periods; the latest cohort (2024 Q2) has only a handful. The overall
+"simple" ATT is then a cohort-size-weighted average of these per-cohort
+means — so a small, early cohort's long tail of periods can contribute as
+many (g,t) terms to the total as a large, late cohort's short one.
+
+**Verified numerically, sustained group:** near-term (relative period
+0-8) unweighted mean = **-14.77**. Beyond +8 (29 cells, available only
+for the earliest, smallest cohorts): mean = **+10.69**, rising to
+**+17.44** beyond +20. The reported overall "simple" ATT (+1.45) is a
+blend of a strongly negative near-term effect and a strongly positive,
+thin, long-horizon tail — not two different numbers where one is wrong,
+but two different **estimands**: "average effect over the entire
+observed post-treatment history" vs. "near-term effect." Same mechanism
+confirmed for pooled (near-term -4.05 vs. beyond-+8 +17.05) and
+non-sustained (near-term +7.27 vs. beyond-+8 +21.57).
+
+**Consequence, adopted going forward:** the "simple, overall" ATT is
+dropped as a headline number. It is not a good summary of "the effect of
+entry" for this project — the build plan's own Module 4 Step 3 already
+specifies the event study (to +8) as the primary deliverable, not a
+single pooled lifetime average, and this reconciliation is exactly why.
+The near-term event-study coefficients (already reported, prior round)
+remain the headline result.
+
+### Item 5, revisited given item 1 — TWFE framing corrected, but not to "TWFE is fine"
+
+The user's proposed correction ("TWFE +7.00 ≈ C&S pooled +8.65, so TWFE
+is not failing") is **not adopted as stated**, because item 1's finding
+applies to C&S pooled +8.65 too: it is *also* a full-horizon average,
+*also* diluted by the same thin, positive, long-tail cells. Comparing
+TWFE to that number is comparing it to another contaminated aggregate,
+not to a clean benchmark.
+
+**The comparison that actually matters — TWFE against the near-term
+pooled C&S estimate — still shows TWFE with the wrong sign**: near-term
+(relative period 0-8) pooled C&S mean = **-4.05**; TWFE = **+7.00**.
+These disagree in sign, not just magnitude.
+
+**Corrected framing, adopted:** TWFE is not vindicated by resembling
+C&S's full-horizon pooled average — that resemblance is coincidental,
+both numbers being pulled toward the same long-horizon composition
+effect from a different direction (TWFE by pooling all observations
+without regard to relative time; C&S-simple by unweighted-per-cohort
+averaging over whatever horizon each cohort happens to have). Against
+the estimand that's actually policy-relevant here (near-term effect of
+entry), TWFE gives the wrong sign. The Goodman-Bacon decomposition's
+qualitative finding stands as originally reported: clean comparisons
+average +0.90, forbidden comparisons average -4.94 — forbidden
+comparisons pull toward the (correct-signed) negative near-term effect,
+clean comparisons pull toward the positive long-horizon-diluted effect.
+Both weighting views (0.9% by size, 47.1% by raw count) are kept, with
+the same caveat as before that neither is the exact Bacon weight.
+
+### Item 2 — three groups, not two: sustained, seasonal, transient
+
+**A real bug caught before reporting wrong totals**: the first attempt
+at three-way group counts matched events to groups by **route** ({origin,
+dest}) alone, not the full event key — since ~10% of routes have more
+than one clean event (different carrier/time, sometimes in different
+groups), this double-counted and produced 175+81+99=355 events instead
+of 319. Fixed by matching on the full (route, carrier, entry quarter)
+key; corrected totals below sum to exactly 319.
+
+| Group | Events | Cohort quarters |
+|---|---|---|
+| Sustained | 160 | 16 |
+| Seasonal | 69 | **11 — below the 12-quarter floor** |
+| Transient (strict transient + non-seasonal intermediate) | 90 | **10 — below the 12-quarter floor** |
+
+Transient here = the 79 strict-transient events plus the 11
+"intermediate" events that showed neither sustained persistence nor a
+clean seasonal pattern — stated explicitly, not silently absorbed.
+**Both non-sustained subgroups now fall below the 12-quarter floor** —
+a real, plainly-stated cost of going three-way that the binary split
+had avoided. Reported as such, not routed around.
+
+**Seasonal group, entrant presence rate by relative period** (confirms
+the on/off cycling hypothesis directly, roughly annual):
+
+| Rel. period | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+|---|---|---|---|---|---|---|---|---|---|
+| % present (≥500 pax) | 100 | 100 | 62 | 23 | 46 | 63 | 13 | 11 | 33 |
+
+Treatment is genuinely on-and-off, not a step function — exactly the
+pattern that made pooling it with strict transient (which stays off)
+uninterpretable at relative period 8.
+
+**C&S results, three groups** (`not_yet_treated` controls):
+
+| | Overall (full-horizon) ATT | Near-term (0-8) mean |
+|---|---|---|
+| Sustained | 1.45 (ns) | -14.77 |
+| Seasonal | 5.08 (ns) | -1.89 |
+| Transient (final) | 21.40* | +8.86 |
+
+Seasonal: mostly small, noisy, non-significant coefficients throughout
+— consistent with sporadic competitive pressure producing a weak,
+inconsistent fare response. Transient: near-zero through relative period
+3, then **significantly positive** at +4 (+11.78) and +8 (+24.00) — a
+cleaner rebound signal than the binary "non-sustained" grouping showed,
+now that seasonal's noise is no longer diluting it.
+
+### Item 3 — pre-period coefficients, direction, and the incumbent-count rematch
+
+**Full pre-period tables** (relative period -4 to -1, ATT / SE):
+
+| | -4 | -3 | -2 | -1 |
+|---|---|---|---|---|
+| Sustained | 3.59 (2.36) | **-6.53\*** (2.10) | 6.02 (3.17) | 1.51 (3.44) |
+| Seasonal | **11.77\*** (5.29) | -1.94 (4.74) | **-6.33\*** (3.11) | -1.21 (3.61) |
+| Transient (final) | **10.63\*** (3.60) | **-6.11\*** (2.21) | 6.78 (3.56) | **-10.62\*** (4.45) |
+
+**Direction assessment, stated plainly rather than forced into a clean
+bin:** none of the three groups shows a consistent, monotonic
+pre-period drift in either direction — all three alternate sign across
+the four periods. Sustained has one significant negative pre-coefficient
+(-3) in the same direction as its strongly negative post effect,
+which is a real, if partial, "already underway" concern for that one
+period specifically — but the other three pre-periods don't support a
+general pre-existing decline, so this isn't a clean "the effect was
+already happening" story. Transient alternates through three
+significant coefficients of opposite signs, which given its post-period
+rebound is also positive at some points, means the same caution applies
+in reverse. **This is closer to noisy/unstable pre-periods than a clean
+directional violation in either direction** — worth stating exactly as
+that, not forcing into "conservative" or "already underway."
+
+**Incumbent-count rematch, sustained group** (added as a 5th coarsened
+match key, alongside distance/hub/region/volume decile): 143 of 160
+treated routes matched (89.4%), 992 distinct matched controls, **all 16
+cohort quarters retained** (no floor cost).
+
+Pre-trends after rematch: -4(**+6.17\***), -3(-0.23), -2(+1.87),
+-1(+1.45) — still 1 of 4 significant, same as before rematch, just at a
+different period and with the other three shrunk toward zero. **Pre-
+trends did not clearly improve.** Per the pre-agreed decision rule
+("if it does not improve them, that is informative too and rules out
+the leading explanation"): **incumbent-count imbalance is ruled out as
+the primary driver of the pre-trend violation.**
+
+What the rematch *did* change: the post-period estimate became more
+consistently negative and significant (8 of 9 periods significant vs.
+7 of 9 before; the earlier +8 positive flip is gone, replaced by a
+small, non-significant -4.13) and the overall "simple" ATT moved from
++1.45 to **-2.48** — much closer to the near-term truth, though this is
+expected given item 1's mechanism (a smaller, more homogeneous control
+pool changes which cohorts' long tails dominate) and is not itself
+evidence that the rematch "fixed" anything about parallel trends.
+
+### Item 4 — Rambachan-Roth, elevated to the main result
+
+Found a real Python port (`honestdid` on PyPI, not previously checked)
+and used it rather than skipping this step. Relative-magnitudes
+restriction (`Delta^RM`), sustained group, -4/+8 window, diagonal
+covariance approximation from each period's own SE (**the package's
+"C-LF" method errored on a non-trivial `l_vec` in the installed version
+— confirmed by testing several `Mbar` values, all failed identically;
+worked reliably only with the package's default `l_vec` targeting the
+on-impact, relative-period-0 effect specifically, so that is what's
+reported, not an average across the post window**):
+
+**Breakdown value: M̄* ≈ 0.41.** The post-treatment parallel-trends
+violation would only need to be about 41% as large as the single
+largest observed pre-period deviation (6.53, relative period -3) to
+overturn the on-impact effect's significance. This is a low breakdown
+value — conventional practice treats M̄=1 (a post violation exactly as
+large as the worst pre-period one) as a natural benchmark, and 0.41 is
+well under that. **The sustained-entry finding is not robust to a
+modest relative-magnitude parallel-trends violation**, which is
+consistent with (not contradicted by) the pre-trends already being
+non-flat. This is the headline caveat on the whole Module 4 result, not
+a robustness-appendix footnote.
+
+### Item 6 — load factor fix, confirmed propagated
+
+Verified directly against the current `fct_route_quarter` table (not
+assumed from timeline reasoning alone): `route_load_factor` avg = 0.767,
+matching the fixed version's value exactly. The balance table's load-
+factor row (0.832 treated / 0.831 control, SMD 0.025, prior round) was
+computed after the fix — the mart-layer fix commit (`baccad1`) predates
+every subsequent analysis script in this and the current round, and the
+DuckDB dev database was never rebuilt from the pre-fix state in between.
+No reported number in this project used the broken (~11.6%) value.
+
+### Still not run
+
+Step 4 robustness checks remain not run, per instruction — items 1-3
+were explicitly gating that decision. Given the Rambachan-Roth breakdown
+value, the case for running Step 4 (particularly the honest-DiD
+sensitivity at additional specifications, and leave-one-carrier-out
+given F9/NK concentration) is stronger now, not weaker, but that's the
+user's call to make with these numbers in hand, not a decision made here.
