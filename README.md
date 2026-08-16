@@ -81,30 +81,64 @@ significant), which on its own would be consistent with pure noise
 around a flat trend. **A formal joint test of each group's four
 pre-period coefficients says otherwise for two of the three: it rejects
 flatness for sustained (p=0.0034) and transient (p<0.0001), and is
-borderline for seasonal (p=0.0521).** This is real, statistically
-detectable pre-period instability that does not point in a single,
-correctable direction — it widens legitimate uncertainty about the
-parallel-trends assumption rather than indicating a specific bias to
-adjust for. A placebo test (fake entry 8 quarters early) independently
-confirms this: it is not a clean null, with significant coefficients
-appearing in the run-up to the real entry date.
+borderline for seasonal (p=0.0521).**
 
-**Robustness is not yet established — this is the headline caveat, not
-an appendix item.** A Rambachan-Roth (2023) relative-magnitudes
-sensitivity analysis, cross-validated against R's reference `HonestDiD`
-implementation via `rpy2` (agrees with the Python `honestdid` package to
-three significant figures), gives breakdown values of **M̄*=0.40
-(on-impact), 0.35 (peak effect, relative period 2), and 0.15 (average
-over relative periods 0-8)** — all well under the conventional M̄=1
-benchmark, and **the multi-period average is the least robust of the
-three, not the most**: an adversarial parallel-trends violation has more
-periods to accumulate bias against a 9-period average than against any
-single relative period, so averaging does not buy robustness here even
-though it shrinks the standard error. Combined with the joint pre-trend
-rejection and the non-null placebo test, **the sustained-entry finding's
-near-term point estimate is robust to estimator, sample, and threshold
-choice; its statistical significance under a parallel-trends violation
-is not, and should currently be read as suggestive, not established.**
+**Three candidate explanations for the sustained-group rejection were
+tested directly (2026-08-16) and none resolves it** — reported here
+because a rejected explanation is still evidence, not because the
+search was exhaustive:
+- *Contaminated placebo, corrected.* The original placebo (fake entry 8
+  quarters early, on real treated routes) is **withdrawn**: redesigned
+  as a placebo on genuinely never-treated routes only (10 random draws,
+  matched to the real cohort distribution), it comes back a clean null
+  (0.90 significant coefficients per draw of 13, vs. 0.65 expected by
+  chance; joint test rejects in only 1 of 10 draws). This does not
+  rescue the identifying assumption — the real joint pre-trend test
+  never depended on the placebo and is unaffected — but it does confirm
+  the rejection is a feature of the data, not an estimator artifact,
+  since the same estimator does not manufacture false rejections under
+  a true null.
+- *Anticipation.* Shifting the assumed treatment date 1 and 2 quarters
+  earlier (the `differences` package has no native `anticipation`
+  parameter; implemented via the standard equivalent cohort-shift
+  construction) still rejects at both settings (p=0.0146, p=0.0485),
+  and the newly-exposed "anticipation window" coefficients run
+  **positive**, not negative — evidence against carrier-announcement
+  anticipation as the mechanism, not merely inconclusive.
+- *Calendar-quarter seasonality.* 59.4% of sustained entries are in Q2,
+  confirmed directly. Regrouping the actual pre-period group-time ATT
+  cells by calendar quarter instead of relative period produces a
+  *more* dispersed pattern (spread 21.1 vs. 16.1), not a cleaner one —
+  the opposite of what the seasonality-confound hypothesis predicts. No
+  de-seasonalization remediation was run, since the diagnostic's own
+  trigger condition wasn't met.
+
+This is real, statistically detectable pre-period instability that does
+not point in a single, correctable direction and that three specific,
+plausible mechanical explanations each failed to account for — it
+widens legitimate uncertainty about the parallel-trends assumption
+rather than indicating a specific bias to adjust for. Full detail in
+`PROGRESS.md` Round 11.
+
+**Robustness is not established — this is the headline caveat, not an
+appendix item, and the magnitude below should be read as an upper bound
+on the causal effect, not a point estimate of it.** A Rambachan-Roth
+(2023) relative-magnitudes sensitivity analysis, cross-validated against
+R's reference `HonestDiD` implementation via `rpy2` (agrees with the
+Python `honestdid` package to three significant figures), gives
+breakdown values of **M̄*=0.40 (on-impact), 0.35 (peak effect, relative
+period 2), and 0.15 (average over relative periods 0-8)** — all well
+under the conventional M̄=1 benchmark, and **the multi-period average is
+the least robust of the three, not the most**: an adversarial
+parallel-trends violation has more periods to accumulate bias against a
+9-period average than against any single relative period, so averaging
+does not buy robustness here even though it shrinks the standard error.
+**The sustained-entry finding's near-term point estimate is robust to
+estimator, sample, threshold, and carrier-exclusion choice; its
+statistical significance under even a modest parallel-trends violation
+is not, three separate attempts to explain that away were unsuccessful,
+and it should currently be read as an upper-bound estimate, not an
+established causal magnitude.**
 
 **Methodological limitation, stated here rather than at write-up time:**
 sustained/transient group assignment uses *post-entry* information (does
