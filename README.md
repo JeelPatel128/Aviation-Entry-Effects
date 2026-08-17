@@ -80,8 +80,11 @@ pre-period coefficients across the three groups are individually
 significant), which on its own would be consistent with pure noise
 around a flat trend. **A formal joint test of each group's four
 pre-period coefficients says otherwise for two of the three: it rejects
-flatness for sustained (p=0.0034) and transient (p<0.0001), and is
-borderline for seasonal (p=0.0521).**
+flatness for sustained (p=0.0108, the proper full-covariance analytical
+test, confirmed by an independent multiplier bootstrap at p=0.016-0.019;
+an earlier diagonal-covariance approximation had reported p=0.0034 —
+both reject, see `PROGRESS.md` for the correction) and transient
+(p<0.0001), and is borderline for seasonal (p=0.0521).**
 
 **Three candidate explanations for the sustained-group rejection were
 tested directly (2026-08-16) and none resolves it** — reported here
@@ -101,10 +104,12 @@ search was exhaustive:
 - *Anticipation.* Shifting the assumed treatment date 1 and 2 quarters
   earlier (the `differences` package has no native `anticipation`
   parameter; implemented via the standard equivalent cohort-shift
-  construction) still rejects at both settings (p=0.0146, p=0.0485),
-  and the newly-exposed "anticipation window" coefficients run
-  **positive**, not negative — evidence against carrier-announcement
-  anticipation as the mechanism, not merely inconclusive.
+  construction) still rejects at both settings (p=0.0146, p=0.0485).
+  The newly-reclassified "anticipation window" coefficients are a
+  relabeling of already-reported pre-period estimates on a shifted base
+  period, not a new measurement of incumbent behavior — the correct
+  claim is that anticipation does not explain the rejection, not that
+  it provides separate evidence about announcement-window pricing.
 - *Calendar-quarter seasonality.* 59.4% of sustained entries are in Q2,
   confirmed directly. Regrouping the actual pre-period group-time ATT
   cells by calendar quarter instead of relative period produces a
@@ -139,6 +144,13 @@ statistical significance under even a modest parallel-trends violation
 is not, three separate attempts to explain that away were unsuccessful,
 and it should currently be read as an upper-bound estimate, not an
 established causal magnitude.**
+
+*Clarification, not a defence of the estimate:* the relative-magnitudes
+bound scales to the single largest observed pre-period deviation, so
+volatile pre-period coefficients mechanically depress M̄* regardless of
+whether that volatility is directional drift or undirected imprecision
+— both are real, distinct limitations, and the low breakdown values
+should not be read as directly quantifying one specifically.
 
 **Methodological limitation, stated here rather than at write-up time:**
 sustained/transient group assignment uses *post-entry* information (does

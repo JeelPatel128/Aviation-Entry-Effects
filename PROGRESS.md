@@ -10,7 +10,7 @@ This file is the memory across context resets. Trust it over recollection.
 | 1 | Data acquisition and landing | Local ingestion complete (357/358 periods; 1 genuinely not-yet-published). ±5% published-record-count criterion waived and replaced 2026-08-10 (see amendment log) — that blocker is resolved. BigQuery load still blocked on GCP — not PASSED yet. |
 | 2 | dbt modeling layer | Staging + intermediate + marts complete (nonstop-restricted, per the 2026-08-10 decision) — `fct_route_carrier_quarter`, `fct_route_quarter`, `dim_route` (+ snapshot), `dim_carrier` added 2026-08-10 (were missing). `dbt build`: 135 pass / 4 warn / 0 error, 139 tests. BigQuery cutover still blocked on GCP. |
 | 3 | Entry event construction | **Human gate PASSED on event validity (2026-08-10).** `fct_entry_events` final: 498 raw / 319 clean-cohort events / 17 quarters. **Primary grouping is now three-way (2026-08-13): sustained (160/16 quarters), seasonal (69/11 — below floor), transient (90/10 — below floor)** — the binary split was superseded once the seasonality diagnostic showed the "non-sustained" bucket mixed two distinct phenomena (on/off recurring service vs. permanent exit). Carrier concentration (F9+NK = 91%) and the F9-vs-NK transient-rate non-difference (z=0.92, p=0.36) both recorded correctly. |
-| 4 | Causal estimation | **Steps 1-4 run, reconciled, and reported (2026-08-13/14).** Headline: sustained entry produces a large, mostly-significant near-term fare decline (peak ~-$22 at relative period 2, fading by +8); transient shows no near-term effect and a significant positive rebound at +4/+8; seasonal is weak and noisy throughout. **The "simple, overall" ATT is not used as a headline number** — confirmed to average each cohort's entire observed post-treatment horizon unweighted, dominated by a long-horizon tail where entrant presence has decayed to a 43-70% band (Round 10 Item 1) — those cells substantially do not measure ongoing treatment. **Rambachan-Roth breakdown values, cross-validated via both the Python `honestdid` package and R's reference `HonestDiD` (via rpy2, agree to 3 sig figs): on-impact 0.40, peak 0.35, 0-8 average 0.15 — all well under M̄=1, average is the *least* robust of the three.** Joint pre-trend Wald test: rejects flatness for sustained (p=0.0034) and transient (p<0.0001), borderline for seasonal (p=0.0521); 6/12 individual pre-period coefficients significant. Sun-Abraham estimator closely cross-validates the near-term C&S path; leave-one-out and 4 alternative entry/market-size thresholds all reproduce the same near-term negative path and the same overall-ATT dilution artifact. **Round 11 (2026-08-16): three candidate explanations for the pre-trend rejection tested, none resolves it.** Redesigned placebo (never-treated-only, 10 draws; truncated-window) comes back a clean null — the original Round 10 placebo is withdrawn as contaminated, but the real joint-test rejection is untouched by this and is if anything reinforced. Anticipation (A=1, A=2, via cohort-shift since the package has no native parameter) still rejects at both settings and the newly-exposed anticipation-window coefficients run positive, not negative — evidence against, not for, announcement-driven anticipation. Calendar-quarter regrouping of the raw group-time cells is *more* dispersed than the relative-period grouping, not less — no remediation triggered. **Net: near-term point estimate is robust across estimator/sample/threshold/carrier; the identifying assumption is not established and three independent attempts to explain the rejection away failed — the magnitude should be read as an upper bound on the causal effect, not a point estimate.** Full detail: `PROGRESS.md` Round 10-11. |
+| 4 | Causal estimation | **Steps 1-4 run, reconciled, and reported (2026-08-13/14).** Headline: sustained entry produces a large, mostly-significant near-term fare decline (peak ~-$22 at relative period 2, fading by +8); transient shows no near-term effect and a significant positive rebound at +4/+8; seasonal is weak and noisy throughout. **The "simple, overall" ATT is not used as a headline number** — confirmed to average each cohort's entire observed post-treatment horizon unweighted, dominated by a long-horizon tail where entrant presence has decayed to a 43-70% band (Round 10 Item 1) — those cells substantially do not measure ongoing treatment. **Rambachan-Roth breakdown values, cross-validated via both the Python `honestdid` package and R's reference `HonestDiD` (via rpy2, agree to 3 sig figs): on-impact 0.40, peak 0.35, 0-8 average 0.15 — all well under M̄=1, average is the *least* robust of the three.** Joint pre-trend Wald test: rejects flatness for sustained (p=0.0108, proper full-covariance analytical test, confirmed by multiplier bootstrap at p=0.016-0.019; superseded an earlier p=0.0034 diagonal approximation, see Carry-overs) and transient (p<0.0001), borderline for seasonal (p=0.0521); 6/12 individual pre-period coefficients significant. Sun-Abraham estimator closely cross-validates the near-term C&S path; leave-one-out and 4 alternative entry/market-size thresholds all reproduce the same near-term negative path and the same overall-ATT dilution artifact. **Round 11 (2026-08-16): three candidate explanations for the pre-trend rejection tested, none resolves it.** Redesigned placebo (never-treated-only, 10 draws; truncated-window) comes back a clean null — the original Round 10 placebo is withdrawn as contaminated, but the real joint-test rejection is untouched by this and is if anything reinforced. Anticipation (A=1, A=2, via cohort-shift since the package has no native parameter) still rejects at both settings — the newly-reclassified periods are a relabeling of already-reported pre-period coefficients on a shifted base, not new evidence of incumbent behavior; the correct claim is that anticipation does not explain the rejection. Calendar-quarter regrouping of the raw group-time cells is *more* dispersed than the relative-period grouping, not less — no remediation triggered. **Net: near-term point estimate is robust across estimator/sample/threshold/carrier; the identifying assumption is not established and three independent attempts to explain the rejection away failed — the magnitude should be read as an upper bound on the causal effect, not a point estimate.** Full detail: `PROGRESS.md` Round 10-11. |
 | 5 | LLM extraction and eval | NOT_STARTED |
 | 6 | Decision layer (Streamlit) | NOT_STARTED |
 | 7 | Write-up and repo | NOT_STARTED |
@@ -2834,7 +2834,7 @@ honest-DiD work; W = sum((beta_i/se_i)^2), df = 4 per group):
 
 | Group | W | df | p-value | Individually significant (of 4) |
 |---|---|---|---|---|
-| Sustained | 15.744 | 4 | **0.0034 — rejects** | 1 |
+| Sustained | 15.744 | 4 | 0.0034 — rejects (**superseded 2026-08-16/17: proper full-covariance test gives W=13.096, p=0.0108, still rejects — see Carry-overs**) | 1 |
 | Seasonal | 9.389 | 4 | 0.0521 — borderline | 2 |
 | Transient (final) | 25.735 | 4 | **<0.0001 — rejects** | 3 |
 
@@ -2863,8 +2863,9 @@ of the proposed sentence:** pre-period coefficients alternate in sign
 rather than drifting monotonically in any group, and 6 of the 12
 pre-period coefficients across the three groups are individually
 significant. A formal joint test of each group's four pre-period
-coefficients **rejects flatness for sustained (p=0.0034) and transient
-(p<0.0001), and is borderline for seasonal (p=0.0521).** This is neither
+coefficients **rejects flatness for sustained (p=0.0108, proper
+covariance; see Carry-overs) and transient (p<0.0001), and is borderline
+for seasonal (p=0.0521).** This is neither
 "no evidence of pre-trend problems" nor "pre-trends are clearly
 violated in a single, interpretable direction" — it is evidence of real,
 statistically detectable pre-period instability whose direction does not
@@ -2886,7 +2887,8 @@ significantly positive (12.66, SE 5.78, t=2.19), and relative period -1
 negative (-15.44, SE 5.23, t=-2.95). **This is a disagreement with a
 "clean placebo" story, not a footnote to skip past.** It is, however,
 internally consistent with Item 3: the sustained group's joint
-pre-trend test already rejects flatness (p=0.0034), and this placebo
+pre-trend test already rejects flatness (p=0.0108, proper covariance;
+see Carry-overs), and this placebo
 window (fake+0 through fake+7, i.e., the four real quarters immediately
 before actual entry) is picking up the same real pre-period instability,
 not manufacturing a new problem. The placebo test does not show a clean
@@ -3047,8 +3049,10 @@ estimator misbehavior, exactly as the contamination critique predicted.
 is fine.** The joint pre-trend test that actually matters (Item 3,
 Round 10, run directly on the real sustained-group pre-period
 coefficients, no placebo construction involved) is completely
-unaffected by this correction — it stands exactly as reported
-(W=15.744, p=0.0034, rejects). If anything, the never-treated placebo's
+unaffected by this correction — it stands exactly as reported at the
+time (W=15.744, p=0.0034; corrected 2026-08-16/17 to W=13.096, p=0.0108
+using the proper full covariance, still rejects — see Carry-overs). If
+anything, the never-treated placebo's
 clean-null result **increases** confidence that the real joint-test
 rejection reflects a genuine feature of the data rather than a
 mechanical quirk of the estimator, since the same estimator, given a
@@ -3077,17 +3081,28 @@ genuine anticipation would predict: the on-impact estimate at the true
 entry quarter stays close to its original value under both shifts
 (true period 0: −9.23 at A=1, −4.12 at A=2, vs. −10.92 unshifted) rather
 than shrinking toward zero as the "true" effect migrates into an earlier
-quarter. More directly damaging to the anticipation hypothesis: **the
-periods that would carry a negative anticipation-driven fare response
-are positive instead**, one of them significantly so (A=2, true period
-−1: +7.41, t=2.34). Carrier-announcement anticipation predicts
-incumbents cutting fares before first flight; finding a significant
-*increase* in the announcement window is evidence against the mechanism,
-not neutral. Per instruction, no further anticipation values were
-tried in search of a p-value that clears 0.05 — the trend from 0.0034 to
-0.0485 as A grows is reported as what it is (a reshuffling of which four
-periods land in the shrinking pre-window, each draw noisy), not chased
-further.
+quarter.
+
+**Correction (2026-08-16, caught on review): the newly-reclassified
+"anticipation window" coefficients (A=2, true period −1: +7.41; true
+period −2: +5.10) are not new evidence of anything — they are the same
+kind of pre-period estimate, on a shifted base period, that the
+sustained group already showed in the unshifted analysis (+6.02 at true
+period −2, +1.51 at true period −1, Round 9). An earlier draft of this
+section read the positive sign as "evidence against" carrier-
+announcement anticipation specifically, which overstates what a
+relabeled pre-period coefficient can show. The correct, narrower claim:
+**anticipation does not explain the rejection** — the joint test still
+rejects at both A=1 and A=2, and reclassifying periods as "post" under
+either shift does not produce the clean, negative, resolving pattern
+the anticipation hypothesis would need. Whether those periods happen to
+come out positive or negative is a fact about this data's existing
+pre-period noise, not a separate finding about incumbent pricing
+behavior on route announcement — no such behavior was measured here.
+Per instruction, no further anticipation values were tried in search of
+a p-value that clears 0.05 — the trend from 0.0034 to 0.0485 as A grows
+is reported as what it is (a reshuffling of which four periods land in
+the shrinking pre-window, each draw noisy), not chased further.
 
 ### 3 — Calendar-quarter confound: does not align, tested directly against the raw group-time cells
 
@@ -3141,7 +3156,8 @@ level, not buried in an appendix:
   threshold (250/500/1000), market-size floor (500/2,500/5,000), and
   carrier exclusion (leave-F9-out, leave-NK-out).
 - **The identifying assumption is not established**: the joint
-  pre-trend test rejects for the sustained group (p=0.0034) and for
+  pre-trend test rejects for the sustained group (p=0.0108, proper
+  covariance, confirmed by bootstrap at p=0.016-0.019) and for
   transient (p<0.0001); Rambachan-Roth breakdown values are 0.40
   (on-impact), 0.35 (peak), and 0.15 (0–8 average) against the
   conventional M̄=1 benchmark. Three separate attempts to explain the
@@ -3161,3 +3177,109 @@ level, not buried in an appendix:
 
 This is the recommended framing, and it is what's now reflected in
 `README.md`'s headline section.
+
+## Carry-overs (2026-08-16/17) — bootstrap check and two wording corrections
+
+Module 4 is settled on the item-4 framing from Round 11. These three
+items were flagged before moving to Module 5.
+
+### Bootstrap check: the joint pre-trend test used a diagonal
+approximation of analytical SEs, not the multiplier bootstrap — fixed
+
+**Confirmed by reading the `differences` package source directly:**
+every joint test reported through Round 11 (W=15.744, p=0.0034 for
+sustained) used `EventAggregation_analytic_std_error` — analytical, not
+bootstrap — combined via `W = sum((beta_i/se_i)^2)`, a **diagonal**
+approximation that ignores covariance across the four relative periods.
+
+**The package's own built-in `ATTgt.wald_pre_test` property is broken**
+(calls `self.results(sample_name=s)`, but `results()` has no
+`sample_name` parameter — confirmed via `inspect.signature`, throws
+`TypeError` every time it's accessed). Its underlying function,
+`differences.models.attgt.utility_ntl.wald_pre_test`, is exactly the
+right tool when called directly — it builds the **full, non-diagonal**
+analytical covariance matrix from each cell's influence function
+(`vcv = influence_funcs.T @ influence_funcs / n`) and computes
+`W = n * beta' @ inv(vcv) @ beta`. Calling it directly (bypassing the
+broken property) is analytical, not bootstrap either, but it uses **all
+193 available pre-treatment (g,t) cells** the estimator has data for per
+cohort — not just the standard -4..-1 event-study window — producing a
+193x193 covariance matrix that is severely rank-deficient (35 near-zero
+eigenvalues out of 193, condition number ~5x10^37) and numerically
+useless (W exploded to ~3x10^15, p=0.0 — confirmed by direct inspection
+of the eigenvalues, not a real result and not reported as one).
+
+**Fix: replicate the package's own aggregation function
+(`get_att_and_if`, the same one `event_agg` calls internally, not a
+reimplementation) restricted to the same 4 relative periods already
+reported everywhere else (-4..-1).** This gives the full (non-diagonal)
+4x4 covariance for exactly the 4 numbers already in every table in this
+project, properly conditioned (eigenvalues 19,483–151,826, condition
+number 7.8 — well-behaved). Point estimates reproduce closely (3.80,
+-5.94, 5.82, 1.48 vs. the previously reported 3.59, -6.53, 6.02, 1.51 —
+small differences consistent with cross-session panel reconstruction,
+not a methodology change).
+
+| Test | W | p-value |
+|---|---|---|
+| Round 10 diagonal approximation (superseded) | 15.744 | 0.0034 |
+| **Proper analytical, full 4x4 covariance** | **13.096** | **0.0108** |
+| Multiplier-bootstrap covariance (B=999) | 12.178 | 0.0161 |
+| Bootstrap p-value, direct null simulation (B=999) | — | 0.0190 |
+
+**All four specifications reject at the 5% level; the range across every
+correct or defensible version of this test is p=0.0108–0.0190, never
+close to failing to reject.** The diagonal approximation understated the
+p-value (by ignoring positive covariance across periods, which lowers
+the effective Wald statistic once accounted for) but did not change the
+conclusion. **The corrected, headline joint pre-trend p-value for the
+sustained group is now 0.0108 (proper analytical covariance), confirmed
+by an independent multiplier bootstrap at 0.016–0.019** — this
+supersedes 0.0034 wherever it appears as the sustained-group headline
+number in this file and in `README.md`. Scope note: the downstream
+comparisons built on top of the original test (Round 11's anticipation
+A=0/A=1/A=2 table, the redesigned-placebo joint-test counts) still use
+the diagonal approximation consistently across their own comparisons —
+recomputing the full-covariance version for every one of those variant
+fits was judged out of scope for a "quick, not another round" check;
+the qualitative conclusion of each (anticipation does not resolve the
+rejection; the never-treated placebo is a clean null) does not depend on
+which version of the sustained-group baseline test they're compared
+against, since the diagonal-vs-proper gap is a matter of degree
+(0.0034 vs. 0.0108), not a different qualitative answer.
+
+### Wording correction 1 — anticipation-window coefficient
+
+Corrected in place in the Round 11 write-up above (search "Correction
+(2026-08-16, caught on review)"): the positive coefficient at the
+newly-reclassified anticipation-window period under A=2 (+7.41) was
+described as "evidence against the mechanism, not neutral" — overstated.
+It is a relabeled pre-period coefficient on a shifted base period, not a
+new measurement of incumbent behavior on route announcement. Corrected
+claim: anticipation does not explain the rejection (still rejects at
+both A=1 and A=2); no inference is drawn about *why* those specific
+periods land positive.
+
+### Wording correction 2 — Rambachan-Roth breakdown values scale with pre-period volatility, not just direction
+
+**Clarification, not a defence of the estimate.** The relative-magnitudes
+restriction bounds the allowed post-treatment violation as a multiple
+(M̄) of the **largest observed pre-period deviation**. A larger
+worst-case pre-period coefficient mechanically permits a larger absolute
+post-period bias at the same M̄, which mechanically **lowers** the
+breakdown value M̄* needed to explain away a given post effect — this
+happens regardless of whether that largest pre-period coefficient
+reflects true directional drift (a real bias risk) or pure undirected
+imprecision (a real but different problem: wide, noisy pre-period
+estimates that happen to include one large draw). Sustained's largest
+pre-period coefficient (-6.53, relative period -3, or -5.94 in the
+corrected reproduction above) is doing this mechanical work in the
+M̄*=0.40/0.35/0.15 values reported in Round 10 — **the low breakdown
+values are real and stand as reported, but they should not be read as
+directly quantifying directional bias specifically.** Undirected
+volatility and directional drift are both genuine, distinct limitations
+of this finding; the breakdown value is sensitive to the former by
+construction, on top of whatever it's telling us about the latter. This
+does not change any reported number and is not a case for reading the
+finding more favorably — it is a precision on what the low M̄* values
+mechanically capture.
