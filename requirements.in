@@ -31,3 +31,4 @@ pyfixest   # Sun & Abraham (2021) interaction-weighted estimator, Module 4
            # Step 4 robustness check
 # Module 5 (LLM extraction, SEC EDGAR corpus)
 anthropic  # Claude Haiku 4.5 via the Batch API
+streamlit  # eval/label_app.py, local hand-labeling helper

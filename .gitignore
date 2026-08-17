@@ -36,3 +36,4 @@ dbt/.user.yml
 # Editors
 .vscode/
 .idea/
+.labeling_quarantine/

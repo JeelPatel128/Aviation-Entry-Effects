@@ -3785,3 +3785,54 @@ referenced by or adjacent to the eval CSV — disclosed to the user as a
 Round-13 backfill (SY/2021 -> G4/2023, 1 of 100 documents) was measured
 exactly by diffing the intended-first-100 stratified order against the
 actual-100-after-skip, not estimated.
+
+## Round 15 (2026-08-17) — eval scoring scope, labeling helper app
+
+**Before any label exists** (same standing, stated again since it's the
+same load-bearing fact as Round 14's sequencing note): `eval/to_label.csv`
+still has zero populated cells at the start of this round; nothing
+below touches it.
+
+### Eval scoring scope narrowed to 5 fields, at the user's direction
+
+`CompetitiveStatement` has 9 fields; only 5 will be scored against hand
+labels: `capacity_posture`, `pricing_posture`, `named_competitors`,
+`named_markets`, `seasonality_language`. `carrier` and `fiscal_period`
+are excluded because they're mechanically derivable from filing
+metadata already sitting in `eval/to_label.csv`'s reference columns
+(`carrier_title`, `reportDate`) — not an independent judgment call for a
+human labeler to make. `verbatim_span` and `confidence` are excluded
+because there's no meaningful human-labeled counterpart to score them
+against: a labeler doesn't produce a "confidence" number comparable to
+the model's, and verbatim-span correctness is already measured
+separately, exhaustively, on all 258 processed documents (not just the
+100-doc eval subset) via the grounding check in `verify.py` — scoring
+it again against 100 hand labels would be redundant with a check that's
+already more complete. Recorded in the build plan's Module 5 section
+alongside the acceptance criteria. No scoring script exists yet (there
+are no labels to score against) — this is the scope decision the future
+scorer will implement, on record before labels exist for the same
+reason Round 14's prompt fix was.
+
+### Labeling helper app — `eval/label_app.py`
+
+Streamlit app, one document per screen: header (doc_id, carrier, form,
+filing date), the Competition and MD&A source text rendered as readable
+text blocks (not a raw CSV cell), radio buttons for the two posture
+fields using the exact schema `Literal` values, a checkbox for
+`seasonality_language`, comma-separated text inputs for
+`named_competitors`/`named_markets`, a free-text "flag for review" box,
+Prev/Next navigation with a progress counter, autosave to
+`eval/labeled.csv` after every entry, and resume-on-restart (reads
+`eval/labeled.csv` if it exists and picks up at the first un-labeled
+`doc_id` in `eval/to_label.csv`'s order).
+
+**Model predictions confirmed absent from every code path the app
+touches.** The app reads only `eval/to_label.csv` (10 reference + 9
+label columns, the same file verified blind in Round 13) and writes
+only `eval/labeled.csv`. It does not import, open, or reference
+`data/cache/sec_edgar/*_results.json` — those files no longer exist at
+that path anyway, since the user moved them to `.labeling_quarantine/`
+(now gitignored) before this round started; the app has no code path
+that reads from that directory either, checked by grep across the
+file, not just by omission.

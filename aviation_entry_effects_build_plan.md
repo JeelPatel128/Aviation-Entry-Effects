@@ -510,6 +510,18 @@ established.**
    budget reasons.
 4. Log cost and tokens per document throughout.
 
+**Eval scoring scope (added 2026-08-17, before any label existed — see
+`PROGRESS.md`):** scored only on the five judgment fields —
+`capacity_posture`, `pricing_posture`, `named_competitors`,
+`named_markets`, `seasonality_language`. `carrier` and `fiscal_period`
+are mechanically derivable from filing metadata already in the
+reference columns, not a real judgment call to score. `verbatim_span`
+and `confidence` are not scored against a human label at all: a human
+labeler doesn't produce a comparable "confidence" number, and
+verbatim-span correctness is already measured separately and
+exhaustively (the verbatim-grounding check, run on all 258 processed
+documents, not just the 100-document eval subset).
+
 **The finding to look for.** Quarters where a carrier states "disciplined
 capacity" or "holding fares" while Module 4's estimates show it entering
 routes that turn out sustained (competitive, fare-suppressing) rather
@@ -518,7 +530,8 @@ competitive behavior is the headline, not a standalone extraction-
 quality result.
 
 **Acceptance criteria**
-- Field-level precision above 85% on the hand-labeled set
+- Field-level precision above 85% on the hand-labeled set, scored on the
+  five judgment fields defined above
 - Eval set and labels committed to the repo as CSVs so results are reproducible
 - Cost per document documented, total spend under $5.00
 - Verbatim-span rejection rate reported for the full processed corpus
