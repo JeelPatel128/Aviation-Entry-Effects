@@ -11,7 +11,7 @@ This file is the memory across context resets. Trust it over recollection.
 | 2 | dbt modeling layer | Staging + intermediate + marts complete (nonstop-restricted, per the 2026-08-10 decision) — `fct_route_carrier_quarter`, `fct_route_quarter`, `dim_route` (+ snapshot), `dim_carrier` added 2026-08-10 (were missing). `dbt build`: 135 pass / 4 warn / 0 error, 139 tests. BigQuery cutover still blocked on GCP. |
 | 3 | Entry event construction | **Human gate PASSED on event validity (2026-08-10).** `fct_entry_events` final: 498 raw / 319 clean-cohort events / 17 quarters. **Primary grouping is now three-way (2026-08-13): sustained (160/16 quarters), seasonal (69/11 — below floor), transient (90/10 — below floor)** — the binary split was superseded once the seasonality diagnostic showed the "non-sustained" bucket mixed two distinct phenomena (on/off recurring service vs. permanent exit). Carrier concentration (F9+NK = 91%) and the F9-vs-NK transient-rate non-difference (z=0.92, p=0.36) both recorded correctly. |
 | 4 | Causal estimation | **Steps 1-4 run, reconciled, and reported (2026-08-13/14).** Headline: sustained entry produces a large, mostly-significant near-term fare decline (peak ~-$22 at relative period 2, fading by +8); transient shows no near-term effect and a significant positive rebound at +4/+8; seasonal is weak and noisy throughout. **The "simple, overall" ATT is not used as a headline number** — confirmed to average each cohort's entire observed post-treatment horizon unweighted, dominated by a long-horizon tail where entrant presence has decayed to a 43-70% band (Round 10 Item 1) — those cells substantially do not measure ongoing treatment. **Rambachan-Roth breakdown values, cross-validated via both the Python `honestdid` package and R's reference `HonestDiD` (via rpy2, agree to 3 sig figs): on-impact 0.40, peak 0.35, 0-8 average 0.15 — all well under M̄=1, average is the *least* robust of the three.** Joint pre-trend Wald test: rejects flatness for sustained (p=0.0108, proper full-covariance analytical test, confirmed by multiplier bootstrap at p=0.016-0.019; superseded an earlier p=0.0034 diagonal approximation, see Carry-overs) and transient (p<0.0001), borderline for seasonal (p=0.0521); 6/12 individual pre-period coefficients significant. Sun-Abraham estimator closely cross-validates the near-term C&S path; leave-one-out and 4 alternative entry/market-size thresholds all reproduce the same near-term negative path and the same overall-ATT dilution artifact. **Round 11 (2026-08-16): three candidate explanations for the pre-trend rejection tested, none resolves it.** Redesigned placebo (never-treated-only, 10 draws; truncated-window) comes back a clean null — the original Round 10 placebo is withdrawn as contaminated, but the real joint-test rejection is untouched by this and is if anything reinforced. Anticipation (A=1, A=2, via cohort-shift since the package has no native parameter) still rejects at both settings — the newly-reclassified periods are a relabeling of already-reported pre-period coefficients on a shifted base, not new evidence of incumbent behavior; the correct claim is that anticipation does not explain the rejection. Calendar-quarter regrouping of the raw group-time cells is *more* dispersed than the relative-period grouping, not less — no remediation triggered. **Net: near-term point estimate is robust across estimator/sample/threshold/carrier; the identifying assumption is not established and three independent attempts to explain the rejection away failed — the magnitude should be read as an upper bound on the causal effect, not a point estimate.** Full detail: `PROGRESS.md` Round 10-11. |
-| 5 | LLM extraction and eval | NOT_STARTED |
+| 5 | LLM extraction and eval | **IN_PROGRESS.** Corpus discovery, section extraction, schema, and pilot script all built and validated (2026-08-17); the $5-budget pilot itself is **blocked** on the user rotating an API key that was accidentally exposed in this session (see Round 12). Corpus: 258 10-K/10-Q filings across 7 of 8 target carriers (Breeze/MX confirmed to have no SEC filings — private company). Section extractor validated end-to-end on 10 real filings (7 for structure debugging + the 10-doc pilot sample), several real bugs found and fixed. See `PROGRESS.md` Round 12. |
 | 6 | Decision layer (Streamlit) | NOT_STARTED |
 | 7 | Write-up and repo | NOT_STARTED |
 
@@ -3283,3 +3283,172 @@ construction, on top of whatever it's telling us about the latter. This
 does not change any reported number and is not a case for reading the
 finding more favorably — it is a precision on what the low M̄* values
 mechanically capture.
+
+## Round 12 (2026-08-17) — Module 5 started: corpus, section extraction, schema, pilot readiness
+
+Module 4 closed on the item-4 framing (Round 10-11 plus the carry-overs
+above). This round starts Module 5, narrowed per the build plan revision
+(SEC EDGAR only, $5 budget, connected to the Module 4 finding — see
+`aviation_entry_effects_build_plan.md`'s Module 5 section).
+
+### API key exposure — disclosed immediately, not glossed over
+
+While checking whether `.env` had `ANTHROPIC_API_KEY` set, a naive
+`awk -F'='` command split on the wrong field and printed most of the key
+value into the session transcript. **Disclosed to the user immediately**,
+no further attempt made to read, reconstruct, or use the exposed value.
+User was told to rotate the key in the Anthropic Console and asked to
+paste the new one into `.env` themselves (the file was also malformed —
+the key value was split across three lines, likely from a paste error).
+**Module 5's actual API pilot is blocked on this until confirmed.**
+Everything in this round that doesn't require an API call was completed
+in the meantime.
+
+### Corpus discovery — 258 filings, 7 of 8 carriers, one confirmed-absent
+
+Resolved via SEC's public `company_tickers.json` plus a fallback to
+EDGAR's full company search (`browse-edgar`) for filers the current-
+tickers file misses (delisted or renamed companies) — **necessary for 2
+of 8 carriers**, not a hypothetical: Spirit Airlines is now "Spirit
+Aviation Holdings, Inc." (CIK 1498710) post-2025 bankruptcy
+reorganization, and Sun Country's CIK (1743907) wasn't in the current-
+tickers file at all despite being actively traded.
+
+**Breeze Airways (MX) has no SEC filer entity** — checked directly (not
+assumed from memory, per this project's own standing rule against
+guessing entity identifiers): SEC's company search returns no match for
+"Breeze Airways" or "Breeze Aviation"; the one "Breeze"-adjacent hit,
+"Breeze Holdings Acquisition Corp.," is an unrelated SPAC shell, not the
+airline. Consistent with Breeze remaining privately held. **Module 5
+corpus is 7 carriers, not 8** — flagged here rather than substituting an
+unrelated filer to hit the target number.
+
+**A real bug caught before it silently undercounted the corpus:** the
+submissions API's "recent" filings block truncates at roughly 1,000
+entries; every long-tenured carrier checked (Spirit, JetBlue, Southwest,
+American — all filing since the 1990s-2000s) has additional filings
+pushed into a paginated `filings.files` reference that a first version
+of the discovery script didn't follow. This silently produced "zero
+coverage" for 2015-2017 (Spirit) and 2015-2016 (JetBlue) that looked
+like real gaps until checked — actually just missing pagination.
+**Fixed** by fetching every referenced older-filings page that overlaps
+the 2015-2025 window; F9 and SY's genuinely-zero pre-2021 coverage
+(they IPO'd in 2021) is the correct result and stayed zero after the
+fix, confirming the fix wasn't just papering over the flag.
+
+| Carrier | Resolved as | 10-K + 10-Q, 2015-2025 | Coverage note |
+|---|---|---|---|
+| WN | Southwest Airlines Co (LUV) | full | none |
+| NK | Spirit Aviation Holdings, Inc. | full (2018+) | 2015-2017 not in EDGAR under this CIK |
+| F9 | Frontier Group Holdings (ULCC) | full (2021+) | pre-IPO, correctly zero before 2021 |
+| G4 | Allegiant Travel Co (ALGT) | full | none |
+| SY | Sun Country Airlines Holdings | full (2021+) | pre-IPO, correctly zero before 2021 |
+| MX | — | 0 | **no SEC filer — private company, confirmed** |
+| B6 | JetBlue Airways Corp (JBLU) | full | none |
+| AAL | American Airlines Group Inc. | full | none (major legacy incumbent, per build plan) |
+
+**Total: 258 10-K/10-Q filings, within the build plan's 200-300 target**
+(1,643 filings including 8-K counted separately in the cached index;
+8-K exhibit transcripts not pursued as a corpus source since the target
+was already met from 10-K/10-Q alone, and the build plan only wants 8-Ks
+"where the carrier itself filed a transcript as an exhibit" — rare, and
+not needed to hit the target).
+
+Cached: `data/cache/sec_edgar/company_tickers.json`,
+`browse_search_*.xml`, `submissions_CIK*.json` (+ paginated
+`-submissions-NNN.json` pages), `corpus_index.json` (1,643 filing
+records). Raw filing HTML cached on first download in
+`data/raw/sec_edgar/`, cache-first per file — same discipline as Module 1.
+
+### Section extraction — Competition (Item 1) and competitively-relevant MD&A
+
+`src/ingest/sec_section_extractor.py`. Built and debugged against 4 real
+filings spanning different filers' formatting conventions (Southwest,
+American, Spirit 10-Ks; a JetBlue 10-Q), each round of testing surfacing
+a real, confirmed bug — not simulated edge cases:
+
+1. **Inline XBRL hidden text.** Modern filings embed every XBRL-tagged
+   fact as invisible `<ix:header>`/`<ix:hidden>` or `display:none`-styled
+   text at the top of the raw HTML — a naive `.get_text()` pulled in
+   ~2,000+ lines of this before any real narrative content on a real
+   Southwest 10-K. Stripped before any section-finding logic runs.
+2. **`\xa0` (non-breaking space) is not matched by Python's `\s`,**
+   confirmed empirically (`re.match(r"\s", "\xa0")` is `False`), which
+   silently broke every heading regex on filers that use it. Normalized
+   to a plain space up front.
+3. **Every "Item N." heading repeats** — at minimum once in the table of
+   contents and once as the real heading, and on filings that render a
+   running per-page header (JetBlue's 10-Qs, confirmed), potentially
+   dozens more times. A single global "skip past the table of contents"
+   cutoff was tried first and **failed two different ways** on real
+   filings (a fixed line-gap threshold that correctly separated one
+   filer's TOC from its body swallowed the real heading into the "TOC"
+   on another; a "stop at the first repeated item number" rule broke on
+   10-Qs specifically, since Part II legitimately restarts item
+   numbering *inside* the TOC itself). **Fixed** with a per-candidate
+   check instead of one global cutoff: a TOC entry is followed almost
+   immediately by the next item heading, while a real section heading is
+   followed by substantial prose first — checked for each candidate
+   occurrence, not assumed from position in the document.
+4. **A cross-reference sentence inside real MD&A prose** ("Item 7 of
+   Part II, 'Management's Discussion and Analysis...'", Spirit's 10-K)
+   was matched by the item-heading pattern and broke the heading-vs-TOC
+   density check above. Fixed by excluding item-heading matches followed
+   by a lowercase word.
+5. **A `re.IGNORECASE` gotcha**: a fix for (4) used `[^a-z\s]` to require
+   an uppercase continuation, but under `re.I` that character class also
+   excludes A-Z (case-insensitivity applies to ranges, not just
+   literals) — silently rejecting every real heading. Confirmed by
+   testing the pattern directly against known-good lines before shipping
+   it. Fixed with a `(?-i:...)` scoped case-sensitive group.
+6. **Extracted section size varied 12.8K-55K characters across filers**
+   for the same paragraph-count cap on MD&A (paragraph length itself
+   varies a lot by filer) — inconsistent with the $5 budget's "trim
+   aggressively, bound cost predictably" requirement. Fixed with a hard
+   character cap (6,000 chars each for Competition and MD&A) on top of
+   the paragraph-count cap.
+
+**Validated result, all 4 sample filings correct:** Competition section
+found and correctly bounded for all 3 10-Ks (2.7K-5.8K chars each, real
+headings — "Competition," "Industry Competition," "Industry and
+Competition"); MD&A competitively-relevant excerpts found for all 4
+documents including the 10-Q (1.6K-5.6K chars); combined per-document
+size 1,391-2,733 tokens (rough 4-char/token estimate), well inside the
+build plan's 10K-token check-in threshold.
+
+### Schema and pilot script — built, dry-run validated, not yet submitted
+
+`src/extract/schema.py` implements the schema exactly as specified
+(Pydantic model + the equivalent Anthropic tool-use JSON schema, since
+structured output is enforced via forced tool-use, not free-form JSON
+parsing). `src/extract/verify.py` implements the verbatim-span check
+(whitespace-normalized substring match against the exact source text
+sent to the model) — every extraction gets checked, not just the eval
+subset, per instruction.
+
+`src/extract/haiku_pilot.py` — the mandatory 10-document pilot, ready to
+run: selects one 10-K per carrier (7) plus 3 most-recent 10-Qs to fill
+out 10, downloads and caches the real filings, runs them through the
+section extractor, builds the exact Batch API request payloads (model
+`claude-haiku-4-5-20251001`, `tool_choice` forcing
+`record_competitive_statement`), and would submit, poll, and report
+tokens/cost/verbatim-rejection-rate. **Dry-run completed through request
+preparation** (everything except the actual network call to Anthropic):
+10 real filings downloaded, sectioned, and packaged into request
+payloads successfully; rough pre-flight estimate 1,401-2,770 tokens/doc
+combined (system + user message), comfortably under the 10K check-in
+threshold. **Not submitted** — blocked on the API key issue above.
+
+### Still blocked / not started
+
+- The actual pilot run (needs a valid, rotated `ANTHROPIC_API_KEY`).
+- Pilot cost/token report and full-run extrapolation (needs the pilot).
+- `eval/to_label.csv` (100-document stratified sample + empty label
+  columns) — straightforward once the corpus/extraction pipeline is
+  confirmed working end-to-end via the pilot, not blocked on anything
+  else.
+- `requirements.in`/`.txt` updated for `anthropic` this round;
+  `tiktoken` was installed speculatively for token estimation, found
+  unnecessary (real usage comes from the API's own response, not a
+  local tokenizer), and removed before it was ever added to
+  requirements.

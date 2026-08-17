@@ -1,0 +1,114 @@
+"""Module 5 extraction schema. Pydantic, structured output enforced via
+the Anthropic API's tool-use / structured-output mechanism (see
+src/extract/haiku_pilot.py).
+
+`verbatim_span` is required and is not decorative: every extraction is
+checked against the source document after the fact
+(src/extract/verify.py) and rejected if the span doesn't appear
+verbatim in the text that was sent to the model. The rejection rate is
+reported as a hallucination-rate metric on every processed document, not
+just the 100-document hand-labeled eval subset -- see build plan,
+Module 5.
+"""
+from __future__ import annotations
+
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+
+class CompetitiveStatement(BaseModel):
+    carrier: str
+    fiscal_period: str
+    capacity_posture: Literal["expanding", "disciplined", "reducing", "not_stated"]
+    pricing_posture: Literal["defending_share", "holding_fares", "matching_competitors", "not_stated"]
+    named_competitors: list[str] = Field(default_factory=list)
+    named_markets: list[str] = Field(default_factory=list)
+    seasonality_language: bool  # filing describes service as seasonal or trial
+    verbatim_span: str
+    confidence: float = Field(ge=0.0, le=1.0)
+
+
+# JSON schema handed to the model as a tool definition (Anthropic's
+# structured-output mechanism runs through tool-use: the model is forced
+# to call this one tool with arguments matching the schema below).
+COMPETITIVE_STATEMENT_TOOL = {
+    "name": "record_competitive_statement",
+    "description": (
+        "Record the carrier's stated capacity and competitive/pricing posture "
+        "as described in the provided filing excerpt."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "carrier": {"type": "string", "description": "The filing company's name, as given."},
+            "fiscal_period": {
+                "type": "string",
+                "description": "The fiscal period the excerpt discusses, e.g. 'FY2024' or 'Q3 2023'.",
+            },
+            "capacity_posture": {
+                "type": "string",
+                "enum": ["expanding", "disciplined", "reducing", "not_stated"],
+                "description": "The carrier's stated capacity growth posture.",
+            },
+            "pricing_posture": {
+                "type": "string",
+                "enum": ["defending_share", "holding_fares", "matching_competitors", "not_stated"],
+                "description": "The carrier's stated pricing/competitive response posture.",
+            },
+            "named_competitors": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Competitor names explicitly mentioned in the excerpt.",
+            },
+            "named_markets": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Specific routes, cities, or markets explicitly named in the excerpt.",
+            },
+            "seasonality_language": {
+                "type": "boolean",
+                "description": "True if the filing describes service as seasonal, trial, or testing new markets.",
+            },
+            "verbatim_span": {
+                "type": "string",
+                "description": (
+                    "The exact sentence or short passage from the excerpt that most directly "
+                    "supports capacity_posture and pricing_posture. Must be copied verbatim, "
+                    "character for character, from the provided text -- not paraphrased or summarized."
+                ),
+            },
+            "confidence": {
+                "type": "number",
+                "description": "Model's confidence in this extraction, 0.0 to 1.0.",
+            },
+        },
+        "required": [
+            "carrier", "fiscal_period", "capacity_posture", "pricing_posture",
+            "named_competitors", "named_markets", "seasonality_language",
+            "verbatim_span", "confidence",
+        ],
+    },
+}
+
+SYSTEM_PROMPT = """You extract a single airline carrier's stated competitive and capacity posture from an excerpt of its SEC filing (10-K or 10-Q).
+
+The excerpt below is drawn from two parts of the filing: the "Competition" subsection of Item 1 (Business), and competitively-relevant paragraphs from Management's Discussion and Analysis (MD&A). Either part may be empty if that section wasn't found or didn't mention anything competitively relevant -- in that case, use "not_stated" for the posture fields rather than guessing.
+
+Call record_competitive_statement exactly once with your extraction. The verbatim_span field must be copied character-for-character from the excerpt -- do not paraphrase, summarize, or combine multiple sentences. If no single sentence captures the posture well, pick the sentence that comes closest and set confidence accordingly.
+
+Base your extraction only on what the excerpt actually says. Do not use outside knowledge about the carrier's actual business performance or reputation."""
+
+
+def build_user_message(carrier: str, fiscal_period: str, competition_text: str, mdna_text: str) -> str:
+    parts = [f"Carrier: {carrier}", f"Filing period: {fiscal_period}", ""]
+    if competition_text:
+        parts.append("=== Competition section (Item 1) ===")
+        parts.append(competition_text)
+        parts.append("")
+    if mdna_text:
+        parts.append("=== Competitively-relevant MD&A excerpts ===")
+        parts.append(mdna_text)
+    if not competition_text and not mdna_text:
+        parts.append("[No Competition section or competitively-relevant MD&A text was found in this filing.]")
+    return "\n".join(parts)

@@ -430,40 +430,98 @@ Which routes see the largest fare response? Interact treatment with route distan
 
 ## Module 5 — LLM extraction and eval
 
-**Goal.** Extract each carrier's stated competitive and pricing posture from earnings calls, then compare stated posture against measured fare behavior.
+**Revised 2026-08-17 (see `PROGRESS.md` amendment log).** Narrowed from
+the original framing in three ways, each a direct consequence of a
+constraint that wasn't fully priced in originally: corpus restricted to
+SEC EDGAR only (no transcript scraping — most are paywalled and scraping
+them is a legal liability in a public repo); budget capped at $5.00
+total spend, which forces Haiku over Sonnet, the Batch API over
+synchronous calls, and aggressive section-level input trimming rather
+than whole-document extraction; and the research question is explicitly
+connected to Module 4's causal finding rather than left as a standalone
+NLP exercise.
 
-**Corpus.** Quarterly earnings call transcripts and 10-K competition sections for the 8 largest domestic carriers across the window. Target 200 to 300 documents. Source from SEC EDGAR full-text search for the 10-Ks. For transcripts, use whatever source you can access legally and cite it; do not scrape paywalled providers.
+**Goal.** Does a carrier's stated capacity and competitive posture in
+its own SEC filings predict whether its route entries turn out
+sustained, seasonal, or transient (`fct_entry_events.duration_group`)?
+This links the extraction work to the causal estimation directly: join
+extracted posture at carrier-quarter level to the entry-group
+classification, rather than reporting LLM-extraction metrics in
+isolation from the rest of the project.
+
+**Corpus — SEC EDGAR only, no scraped transcripts.** 10-K and 10-Q
+filings for the designated entrant carriers plus major legacy
+incumbents (8 carriers total), 2015 through 2025 (matching the Module 4
+analysis window). Extract the Competition section and competitive-
+dynamics portions of MD&A — never send a whole filing to the model, both
+because most of a 10-K is irrelevant to competitive posture and because
+input tokens are the dominant cost lever under a $5 budget. 8-K exhibits
+included only where a carrier itself filed a transcript as an exhibit
+(rare, but legitimate and SEC-sourced when it happens). Target 200-300
+documents; actual counts by carrier and year reported, thin coverage
+flagged rather than padded.
+
+**Budget — hard constraint, not a target.** $5.00 available credit,
+auto-reload off. Model: Claude Haiku 4.5 (structured extraction from
+clear prose is a Haiku-shaped task; Sonnet is a fallback only if the eval
+shows Haiku genuinely underperforming, not a starting point). Batch API
+for all extraction calls (offline work, no latency requirement, halves
+the bill). Mandatory 10-document pilot before any full run, with actual
+input/output tokens and measured cost reported and extrapolated to the
+full corpus and every planned ablation — if mean input exceeds ~10K
+tokens/document, the fix is tighter section extraction, not more
+credit, and the run stops for a check-in rather than proceeding. Spend
+logged after every batch.
 
 **Extraction schema.** Define with Pydantic, force structured output:
 
 ```python
 class CompetitiveStatement(BaseModel):
     carrier: str
-    fiscal_quarter: str
+    fiscal_period: str
     capacity_posture: Literal["expanding", "disciplined", "reducing", "not_stated"]
     pricing_posture: Literal["defending_share", "holding_fares", "matching_competitors", "not_stated"]
     named_competitors: list[str]
     named_markets: list[str]
+    seasonality_language: bool          # filing describes service as seasonal or trial
     verbatim_span: str
     confidence: float
 ```
 
-Requiring `verbatim_span` forces the model to ground each extraction in actual text and makes your eval possible.
+Requiring `verbatim_span` forces the model to ground each extraction in
+actual text and makes the eval possible. **Any extraction whose
+`verbatim_span` does not appear verbatim in the source document is
+rejected**, and the rejection rate is reported as a hallucination-rate
+metric measured on every processed document, not just the 100-document
+labeled sample.
 
-**Evaluation. Do not skip this.**
-1. Sample 100 documents at random.
-2. Hand-label them yourself against the schema. This will take a full day and it is the single most valuable day of the project.
-3. Compute field-level precision, recall, and F1 against your labels.
-4. Build a confusion matrix on the two posture fields.
-5. Run an ablation: zero-shot versus few-shot versus few-shot plus verbatim grounding. Report the lift.
-6. Log cost per document and tokens per document.
+**Evaluation. Do not skip this, and do not shortcut how ground truth is
+established.**
+1. Sample 100 documents at random, stratified across carriers and years.
+2. Produce `eval/to_label.csv` with the sampled documents and empty
+   label columns matching the schema. **Stop there — human gate.** The
+   model does not label its own eval set under any circumstance: not a
+   second model call, not a simulation of probable labels. An eval set
+   the model wrote is not an eval set.
+3. Once labels are returned (`eval/labeled.csv`): field-level precision,
+   recall, F1; confusion matrix on both posture fields; an ablation
+   (zero-shot vs. few-shot vs. few-shot plus verbatim grounding) run
+   **on the 100-document eval subset only**, not the full corpus, for
+   budget reasons.
+4. Log cost and tokens per document throughout.
 
-**The finding to look for.** Quarters where a carrier states "disciplined capacity" or "holding fares" while your Module 4 estimates show it cutting fares sharply on contested routes. That gap is the headline.
+**The finding to look for.** Quarters where a carrier states "disciplined
+capacity" or "holding fares" while Module 4's estimates show it entering
+routes that turn out sustained (competitive, fare-suppressing) rather
+than transient/seasonal — a gap between stated posture and realized
+competitive behavior is the headline, not a standalone extraction-
+quality result.
 
 **Acceptance criteria**
 - Field-level precision above 85% on the hand-labeled set
-- Eval set committed to the repo as a CSV so results are reproducible
-- Cost per document documented
+- Eval set and labels committed to the repo as CSVs so results are reproducible
+- Cost per document documented, total spend under $5.00
+- Verbatim-span rejection rate reported for the full processed corpus
 
 ---
 

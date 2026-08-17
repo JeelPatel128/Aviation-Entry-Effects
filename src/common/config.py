@@ -54,6 +54,39 @@ T100_SEGMENT_QO_FU146_ANZR = "Nv4+Pn44vr45"
 
 USER_AGENT = "Mozilla/5.0 (research script; aviation-entry-effect project; contact: pjeel5410@gmail.com)"
 
+# SEC requires a descriptive User-Agent with a contact email (not a browser
+# UA string) -- https://www.sec.gov/os/webmaster-faq#developers. Separate
+# from the BTS USER_AGENT above since SEC's fair-access policy specifically
+# asks for "Sample Company Name AdminContact@sample.com" formatting.
+SEC_USER_AGENT = "aviation-entry-effect-project pjeel5410@gmail.com"
+SEC_EDGAR_DATA_BASE = "https://data.sec.gov"
+SEC_EDGAR_ARCHIVES_BASE = "https://www.sec.gov/Archives/edgar/data"
+SEC_COMPANY_TICKERS_URL = "https://www.sec.gov/files/company_tickers.json"
+
+# Module 5 corpus: designated entrants plus one major legacy incumbent, to
+# hit the build plan's "target 8 carriers." American Airlines Group chosen
+# as the incumbent: largest US domestic mainline carrier by capacity and a
+# common incumbent on the routes in this project's causal sample.
+#
+# Stock tickers and CIKs are deliberately NOT hardcoded here. SEC EDGAR
+# indexes by company/ticker, not IATA code, and guessing a ticker from
+# memory (Breeze Airways in particular: privately held as of the last
+# confirmed check, may or may not have SEC filings at all) is exactly the
+# kind of unverified assumption this project's own operating rules warn
+# against (see CLAUDE.md, Module 3 treatment-rule validation). Resolved
+# live against SEC's company_tickers.json in
+# src/ingest/sec_edgar_client.py and reported, not assumed.
+MODULE5_CARRIER_SEARCH_NAMES = {
+    "WN": "Southwest Airlines",
+    "NK": "Spirit Airlines",
+    "F9": "Frontier Group Holdings",
+    "G4": "Allegiant Travel",
+    "SY": "Sun Country Airlines",
+    "MX": "Breeze Airways",
+    "B6": "JetBlue Airways",
+    "AAL": "American Airlines Group",
+}
+
 # T-100 'CLASS' (Service Class) codes, per 14 CFR 291.45(c)(1) — the FAA/DOT
 # regulation defining Schedule T-100 reporting, retrieved via Cornell LII's
 # mirror of the CFR (law.cornell.edu/cfr/text/14/291.45) on 2026-08-06.

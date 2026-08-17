@@ -29,3 +29,5 @@ rpy2       # calls R's HonestDiD reference implementation for l_vec cases
            # the full system-dependency chain (glpk, cmake, rust via brew).
 pyfixest   # Sun & Abraham (2021) interaction-weighted estimator, Module 4
            # Step 4 robustness check
+# Module 5 (LLM extraction, SEC EDGAR corpus)
+anthropic  # Claude Haiku 4.5 via the Batch API
