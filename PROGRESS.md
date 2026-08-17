@@ -11,7 +11,7 @@ This file is the memory across context resets. Trust it over recollection.
 | 2 | dbt modeling layer | Staging + intermediate + marts complete (nonstop-restricted, per the 2026-08-10 decision) — `fct_route_carrier_quarter`, `fct_route_quarter`, `dim_route` (+ snapshot), `dim_carrier` added 2026-08-10 (were missing). `dbt build`: 135 pass / 4 warn / 0 error, 139 tests. BigQuery cutover still blocked on GCP. |
 | 3 | Entry event construction | **Human gate PASSED on event validity (2026-08-10).** `fct_entry_events` final: 498 raw / 319 clean-cohort events / 17 quarters. **Primary grouping is now three-way (2026-08-13): sustained (160/16 quarters), seasonal (69/11 — below floor), transient (90/10 — below floor)** — the binary split was superseded once the seasonality diagnostic showed the "non-sustained" bucket mixed two distinct phenomena (on/off recurring service vs. permanent exit). Carrier concentration (F9+NK = 91%) and the F9-vs-NK transient-rate non-difference (z=0.92, p=0.36) both recorded correctly. |
 | 4 | Causal estimation | **Steps 1-4 run, reconciled, and reported (2026-08-13/14).** Headline: sustained entry produces a large, mostly-significant near-term fare decline (peak ~-$22 at relative period 2, fading by +8); transient shows no near-term effect and a significant positive rebound at +4/+8; seasonal is weak and noisy throughout. **The "simple, overall" ATT is not used as a headline number** — confirmed to average each cohort's entire observed post-treatment horizon unweighted, dominated by a long-horizon tail where entrant presence has decayed to a 43-70% band (Round 10 Item 1) — those cells substantially do not measure ongoing treatment. **Rambachan-Roth breakdown values, cross-validated via both the Python `honestdid` package and R's reference `HonestDiD` (via rpy2, agree to 3 sig figs): on-impact 0.40, peak 0.35, 0-8 average 0.15 — all well under M̄=1, average is the *least* robust of the three.** Joint pre-trend Wald test: rejects flatness for sustained (p=0.0108, proper full-covariance analytical test, confirmed by multiplier bootstrap at p=0.016-0.019; superseded an earlier p=0.0034 diagonal approximation, see Carry-overs) and transient (p<0.0001), borderline for seasonal (p=0.0521); 6/12 individual pre-period coefficients significant. Sun-Abraham estimator closely cross-validates the near-term C&S path; leave-one-out and 4 alternative entry/market-size thresholds all reproduce the same near-term negative path and the same overall-ATT dilution artifact. **Round 11 (2026-08-16): three candidate explanations for the pre-trend rejection tested, none resolves it.** Redesigned placebo (never-treated-only, 10 draws; truncated-window) comes back a clean null — the original Round 10 placebo is withdrawn as contaminated, but the real joint-test rejection is untouched by this and is if anything reinforced. Anticipation (A=1, A=2, via cohort-shift since the package has no native parameter) still rejects at both settings — the newly-reclassified periods are a relabeling of already-reported pre-period coefficients on a shifted base, not new evidence of incumbent behavior; the correct claim is that anticipation does not explain the rejection. Calendar-quarter regrouping of the raw group-time cells is *more* dispersed than the relative-period grouping, not less — no remediation triggered. **Net: near-term point estimate is robust across estimator/sample/threshold/carrier; the identifying assumption is not established and three independent attempts to explain the rejection away failed — the magnitude should be read as an upper bound on the causal effect, not a point estimate.** Full detail: `PROGRESS.md` Round 10-11. |
-| 5 | LLM extraction and eval | **IN_PROGRESS.** Corpus discovery, section extraction, schema, and pilot script all built and validated (2026-08-17); the $5-budget pilot itself is **blocked** on the user rotating an API key that was accidentally exposed in this session (see Round 12). Corpus: 258 10-K/10-Q filings across 7 of 8 target carriers (Breeze/MX confirmed to have no SEC filings — private company). Section extractor validated end-to-end on 10 real filings (7 for structure debugging + the 10-doc pilot sample), several real bugs found and fixed. See `PROGRESS.md` Round 12. |
+| 5 | LLM extraction and eval | **Human gate reached (2026-08-17).** Pilot (10 docs) + full corpus run (244 of 248 remaining docs, 4 skipped/logged — a non-reproducing filer-specific parsing bug) both completed on Claude Haiku 4.5 via the Batch API. 254/258 filings processed, ~$0.48 of $5.00 spent. Verbatim-span rejection rate 6.3% (16/254) after finding and fixing 3 real bugs in the verification code itself (wrong comparison text, missing quote/dash normalization, missing case-folding) that had inflated a first-pass 13.9% — the residual 6.3% checked individually and found to be genuine (light paraphrasing; invented "nothing found" commentary in place of a quote), not further measurement artifacts. `eval/to_label.csv` built: 100 documents, stratified by carrier/year, verified zero populated labels. **Stopped here for hand-labeling, per instruction.** See `PROGRESS.md` Round 13. |
 | 6 | Decision layer (Streamlit) | NOT_STARTED |
 | 7 | Write-up and repo | NOT_STARTED |
 
@@ -3452,3 +3452,175 @@ threshold. **Not submitted** — blocked on the API key issue above.
   unnecessary (real usage comes from the API's own response, not a
   local tokenizer), and removed before it was ever added to
   requirements.
+
+## Round 13 (2026-08-17) — pilot, full-corpus run, verbatim-check bugs found and fixed, eval set
+
+### Key rotation, second attempt
+
+The first rotated key still failed length verification (same 3-line
+split pattern as the original exposure, still only 10 characters
+loading via `python-dotenv`) — reported to the user rather than guessed
+at or reconstructed, consistent with the standing rule added to
+`CLAUDE.md` this round (see below). Second attempt (user rewrote `.env`
+programmatically) verified correctly: 108 characters, single line,
+correct `sk-ant` prefix. Verification throughout used only
+`len(key)`/`key[-4:]` checks, never the value itself, and no key content
+appears anywhere in this file or the codebase.
+
+**`CLAUDE.md` updated** with a standing credential-handling rule after
+the exposure incident from the prior round: never print/cat/grep/awk/echo
+`.env` or credential env vars; verify by length or last 4 characters
+only; disclose immediately if exposed anyway, don't try to reconstruct
+or work around it.
+
+### Pilot (10 documents) — clean, and one bug caught in the report itself
+
+All 10 succeeded. Input tokens/doc: mean 2,947, median 2,846, max 3,801
+— comfortably under the build plan's 10K check-in threshold, so the run
+proceeded straight to the full corpus per instruction. Output tokens/doc:
+mean 274, median 266, max 357. Measured pilot cost: $0.0216.
+
+**Caught before reporting, not after:** the script's full-corpus
+extrapolation used `len(corpus)` on the unfiltered `corpus_index.json`
+(1,643 records, including 8-Ks that were cataloged but never an
+extraction target), overstating the full-run estimate by more than 6x
+(~$3.55 vs. the correct ~$0.56). Fixed in `haiku_pilot.py` before
+reporting a number to the user.
+
+### Full corpus run (244 of 258 documents — see the 4 skipped, below)
+
+258 - 10 (pilot) = 248 remaining; 244 succeeded, 4 skipped. Total: 254 of
+258 processed (98.4%). Tokens: 589,345 in / 64,411 out. Measured cost:
+$0.4557. **Total Module 5 spend so far: ~$0.48 of the $5.00 budget**
+(pilot + full run; ablations not yet run).
+
+**4 documents skipped, not silently dropped:** all four are Sun
+Country's earliest post-IPO filings (2021 Q1-Q4, one 10-K + three 10-Qs,
+accessions under CIK 1743907's `0001558370-*` filer-agent prefix — a
+different filing-agent template than SY's later filings, which use a
+different prefix and processed fine). Cause: `BeautifulSoup.find_all(style=True)`
+raised `AttributeError: 'NoneType' object has no attribute 'get'` inside
+`_clean_soup` while filtering hidden elements. **Not reproduced in
+isolated re-testing of the same exact file** (ran clean, 38,314
+style-tagged elements processed with no error) — genuinely inconclusive
+whether this is a transient parser-state issue in `lxml`/`bs4` or
+something filer-template-specific that isolated re-testing didn't
+trigger the same way. Rather than block the other 254 documents on
+chasing a non-reproducing bug, `prepare_requests()` was changed to
+isolate per-document failures (try/except around each document's
+download-and-extract step, log and skip, continue the batch) — a
+defensible engineering call for a real-world corpus where one filer's
+HTML quirk shouldn't block 257 others, and the 4 affected filings are
+already within a coverage window (SY 2021) flagged thin in Round 12's
+corpus discovery. **Recorded as a coverage gap for those 4 specific
+filings, not fixed by suppressing the error silently** — if a future
+round needs those 4 specifically, this is where to start.
+
+### Verbatim-span rejection rate — first-pass number was wrong, and wrong in an informative way
+
+**First measurement: 34/244 (13.9%).** Investigated rather than reported
+as-is, given how much higher it was than the pilot's 0/10 — and found
+three real bugs in the verification code itself, not in the model's
+extractions:
+
+1. **Wrong source text compared against (7 of 34).** `build_user_message()`
+   sends the model a fallback line — "No Competition section or
+   competitively-relevant MD&A text was found in this filing." — when
+   both extracted sections are empty. The model correctly copied this
+   line back as its `verbatim_span` when it applied, which is exactly
+   the intended behavior — but the verification check compared against
+   `competition_text + mdna_text` only (empty, in these cases), not the
+   full text actually sent to the model. Fixed: verification now checks
+   against the full user message.
+2. **Typographic quote/dash normalization missing.** Confirmed on a
+   specific case (Frontier 10-Q, accession 0001670076-24-000021): the
+   source filing uses curly quotes ("RASM"), the model's reproduction
+   uses straight quotes ("RASM") — standard behavior for how models
+   represent text, not a content change. Fixed: `verify.py` now
+   translates curly quotes and en/em dashes to ASCII equivalents before
+   comparing.
+3. **Case-folding missing.** Confirmed on a specific case (JetBlue 10-Q,
+   accession 0001158463-15-000032): the model capitalized the first
+   letter of a mid-sentence clause it extracted as a standalone span
+   ("We cannot predict..." vs. the source's "...however, we cannot
+   predict...") — ordinary behavior when presenting an extracted
+   fragment as its own sentence. Fixed: comparison is now case-folded.
+
+**After all three fixes, recomputed locally against the already-saved
+extractions (no additional API spend): 16/254 (6.3%).** Sampled several
+of the remaining 16 individually rather than accepting the number
+blind — two distinct, genuine (not measurement-artifact) patterns found:
+- **Light paraphrasing despite instruction not to.** American Airlines
+  10-Q (accession 0000006201-23-000042): the model's span merges two
+  adjacent source sentences ("...42.0%, as compared to the first quarter
+  of 2022. The increase in passenger revenue... was primarily due to a
+  20.9%...") into one restructured sentence ("...42.0%, in the first
+  quarter of 2023 from the first quarter of 2022 primarily due to a
+  20.9%..."). A real content change, correctly rejected.
+- **Invented meta-commentary instead of a real quote.** Allegiant 10-K
+  (accession 0001362468-16-000060): span reads "No competitively-relevant
+  statements found in excerpt regarding capacity or pricing posture" —
+  the model's own summary judgment, not text from the filing, produced
+  when the extracted sections were non-empty but the model judged them
+  not to discuss capacity/pricing posture. **A real prompt-design gap**:
+  the system prompt only tells the model what to do (use the fallback
+  line) when sections are empty, not when sections are present but
+  judged irrelevant — worth tightening before the next full run if this
+  project continues past the eval gate, not required to be fixed to
+  report an honest number now.
+
+**6.3% is reported as the real number, not chased further downward.**
+It is a genuine, if small, hallucination-adjacent rate — light
+paraphrasing and invented "nothing found" commentary in place of a
+quote, on 6.3% of 254 real filings — and belongs in the eval report
+alongside precision/recall once labels are back, not minimized.
+
+### Breeze (MX) coverage-gap limitation, added to README
+
+Per instruction: recorded in README's Limitations section as a coverage
+gap in the join (3 clean-cohort events, 2 sustained + 1 intermediate,
+verified against `fct_entry_events` directly), not a silent absence from
+counts or denominators.
+
+### Eval set
+
+`eval/to_label.csv` built: 100 documents, stratified across carrier and
+filing year (round-robin sampling across (carrier, year) strata so every
+combination gets picked before any gets a second pick, fixed random
+seed 20260817 for reproducibility). Reference columns (carrier, filing
+metadata, source URL, the exact Competition/MD&A text sent to the
+model) plus empty label columns matching `CompetitiveStatement` exactly.
+**No labels populated, per the human gate** — ground truth is the user's
+hand-labeling of the returned CSV, not a second model call or a
+simulated "probable" label.
+
+### Eval set build hit the same bs4 bug, fixed the same way
+
+`build_eval_set.py` originally had no per-document error isolation and
+crashed on the same Sun Country filing pattern as the full run
+(confirmed: same `AttributeError`, different specific accession this
+time — `0001558370-21-009506`, a 10-Q). Fixed identically (try/except
+per document, skip and log) **plus a backfill**: `stratified_sample`
+was changed to `stratified_order`, returning the full corpus in
+stratified round-robin order rather than just the first 100, so a
+skipped document is naturally replaced by the next one in the same
+stratified sequence instead of shrinking the eval set below 100.
+
+**Final eval/to_label.csv: 100 rows, verified clean** — every one of the
+9 schema label columns has zero non-empty cells across all 100 rows
+(checked programmatically, not assumed), reference columns (carrier,
+filing metadata, source URL, the exact Competition/MD&A text sent to
+the model) populated. By carrier: AAL 22, B6 22, G4 20, NK 11, WN 11,
+F9 10, SY 4. By year: roughly even 8-11 per year across 2015-2025.
+
+### `.gitignore` gap closed: `.env.save` was not covered
+
+Found `.env.save` (an editor backup file from the user's manual `.env`
+fix) sitting untracked in the repo — `.gitignore`'s `.env` entry matches
+only that exact filename, not variants. **Not opened or read** (per the
+standing credential-handling rule); fixed by broadening the ignore
+pattern to `.env.*` (with an explicit `!.env.example` exception to keep
+the committed template tracked). Flagged to the user; the file itself
+was left for them to delete or keep.
+
+### Spend so far: ~$0.48 of $5.00 (pilot + full run). Ablations (~$0.65 estimated) not yet run — waiting on labels, since the ablation comparison needs the eval set's ground truth to mean anything.

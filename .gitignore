@@ -16,6 +16,8 @@ data/
 
 # Credentials / config
 .env
+.env.*
+!.env.example
 *credentials*.json
 .config/gcloud/
 

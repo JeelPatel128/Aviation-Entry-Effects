@@ -332,3 +332,14 @@ in the pipeline. The load-bearing ones:
   confirmed. Kept at `warn` severity — the magnitude doesn't warrant
   further investigation, but "unknown" is the accurate word, not the
   refuted guess.
+- **Module 5's carrier-posture join has no coverage for Breeze (MX).**
+  Confirmed directly against SEC EDGAR (not assumed): Breeze Airways has
+  no SEC filer entity at all — it remains privately held, so no 10-K or
+  10-Q exists to extract a stated posture from. This affects 3 of the
+  causal sample's clean-cohort entry events (2 sustained, 1
+  intermediate; `entrant_carrier = 'MX'`) — a small, analytically
+  negligible slice of the 319-event sample, but recorded explicitly as a
+  **coverage gap in the join**, not a silent absence. Any Module 5
+  analysis joining stated posture to entry-duration outcomes should
+  report MX's 3 events as "posture data unavailable," not omit them from
+  denominators or counts.

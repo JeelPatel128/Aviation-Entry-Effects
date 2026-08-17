@@ -78,6 +78,24 @@ These override any instinct toward a clean-looking result.
 - `dbt build` must pass with zero test failures before Module 3 begins.
 - One `run_pipeline.py` reproduces everything end to end by the time Module 7 closes.
 
+### Credential handling
+
+**Added 2026-08-17 after a real incident**: a careless `awk -F'='` command
+meant to check whether `.env` had a key set instead printed most of an
+API key's value into the session transcript. Standing rule from that
+point on:
+
+- Never print, `cat`, `grep`, `awk`, or `echo` the contents of `.env` or
+  any environment variable holding a credential — not even to check if
+  it's set.
+- To verify a key loaded, check `len(os.environ.get("ANTHROPIC_API_KEY", ""))`
+  and print only the length, or at most the last 4 characters. Never the
+  value itself, never a substring long enough to be useful to anyone who
+  sees it.
+- If a credential is ever exposed anyway (accidentally or otherwise),
+  disclose it to the user immediately and tell them to rotate it. Don't
+  try to reconstruct, reuse, or work around the exposure yourself.
+
 ### What not to do
 
 - Do not add a deep learning model. Wrong signal for this project.

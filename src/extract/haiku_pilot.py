@@ -82,21 +82,35 @@ def select_pilot_sample(corpus: list[dict], n: int = PILOT_N) -> list[dict]:
 
 
 def prepare_requests(sample: list[dict]) -> list[dict]:
+    """Per-document failures are caught and skipped, not allowed to crash
+    the whole batch -- confirmed necessary: one malformed filing among 258
+    real documents crashed section extraction on a full-corpus run before
+    this was added (AttributeError inside BeautifulSoup's style-attribute
+    scan; root cause not yet chased down, but no reason a single filer's
+    HTML quirk should block the other 257). Skipped documents are printed
+    so coverage gaps are visible, not silent.
+    """
     RAW_FILING_DIR.mkdir(parents=True, exist_ok=True)
     requests = []
     doc_meta = {}
+    skipped = []
     for r in sample:
-        url = filing_document_url(r["cik"], r["accessionNumber"], r["primaryDocument"])
-        dest = RAW_FILING_DIR / f"{r['cik']}_{r['accessionNumber']}_{r['primaryDocument']}"
-        download_filing_document(url, dest)
-        with open(dest, encoding="utf-8") as f:
-            html = f.read()
-        sections = extract_sections(html, r["form"])
-        user_msg = build_user_message(
-            carrier=r["carrier_title"], fiscal_period=r["reportDate"],
-            competition_text=sections.competition_text, mdna_text=sections.mdna_text,
-        )
         custom_id = f"{r['iata']}_{r['accessionNumber']}"
+        try:
+            url = filing_document_url(r["cik"], r["accessionNumber"], r["primaryDocument"])
+            dest = RAW_FILING_DIR / f"{r['cik']}_{r['accessionNumber']}_{r['primaryDocument']}"
+            download_filing_document(url, dest)
+            with open(dest, encoding="utf-8") as f:
+                html = f.read()
+            sections = extract_sections(html, r["form"])
+            user_msg = build_user_message(
+                carrier=r["carrier_title"], fiscal_period=r["reportDate"],
+                competition_text=sections.competition_text, mdna_text=sections.mdna_text,
+            )
+        except Exception as exc:  # noqa: BLE001 -- isolate one bad filing, keep processing the rest
+            print(f"SKIPPING {custom_id} ({r.get('primaryDocument')}): {exc!r}")
+            skipped.append({"custom_id": custom_id, "error": repr(exc)})
+            continue
         requests.append({
             "custom_id": custom_id,
             "params": {
@@ -111,9 +125,17 @@ def prepare_requests(sample: list[dict]) -> list[dict]:
         doc_meta[custom_id] = {
             "iata": r["iata"], "form": r["form"], "filingDate": r["filingDate"],
             "competition_text": sections.competition_text, "mdna_text": sections.mdna_text,
-            "combined_source_text": sections.competition_text + "\n" + sections.mdna_text,
+            # The FULL text sent to the model, not just the raw extracted
+            # sections -- verifying against sections-only produced false
+            # "ungrounded" rejections whenever the model correctly copied
+            # the "no content found" fallback line from build_user_message
+            # (confirmed: 7 of 34 rejections on the full-corpus run were
+            # exactly this, not hallucination).
+            "combined_source_text": user_msg,
             "user_message_chars": len(user_msg),
         }
+    if skipped:
+        print(f"\n{len(skipped)} document(s) skipped during preparation (see SKIPPING lines above)")
     return requests, doc_meta
 
 
@@ -217,9 +239,15 @@ def run_pilot() -> None:
     print(f"Verbatim-span rejection rate: {n_rejected_verbatim}/{n_succeeded} "
           f"({100 * n_rejected_verbatim / max(n_succeeded, 1):.1f}%)")
 
-    full_corpus_n = len(corpus)
+    # corpus_index.json includes 8-Ks (cataloged but not selected as an
+    # extraction source, see build plan) -- extrapolate against the actual
+    # extraction target (10-K/10-Q only), not every cataloged filing.
+    # Caught before reporting: an earlier version of this line used
+    # len(corpus) unfiltered (1,643 records including 8-Ks), overstating
+    # the full-run estimate by more than 6x.
+    full_corpus_n = len([r for r in corpus if r["form"] in ("10-K", "10-Q")])
     est_full_cost = pilot_cost / len(requests) * full_corpus_n
-    print(f"\nExtrapolation to full corpus ({full_corpus_n} filings): ~${est_full_cost:.2f}")
+    print(f"\nExtrapolation to full corpus ({full_corpus_n} 10-K/10-Q filings): ~${est_full_cost:.2f}")
     print("Extrapolation per planned ablation (100-doc eval subset, x3 for zero/few-shot/grounded): "
           f"~${pilot_cost / len(requests) * 100 * 3:.2f}")
     print(f"\nBudget remaining after pilot (of $5.00): ~${5.00 - pilot_cost:.4f} "
