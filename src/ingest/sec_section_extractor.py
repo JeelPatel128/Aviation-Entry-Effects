@@ -109,10 +109,25 @@ def _join_with_char_cap(parts: list[str], char_cap: int, sep: str = "\n\n") -> s
 
 
 def _clean_soup(html: bytes | str) -> BeautifulSoup:
+    """Root cause of a real, deterministic bug found and fixed this round
+    (see PROGRESS.md Round 14): find_all(style=True) materializes its
+    result list up front, but some filers (confirmed: Sun Country's 2021
+    filings specifically) nest a style-tagged element INSIDE another
+    style-tagged "display:none" element. Decomposing the outer element
+    mid-loop also invalidates the inner one (bs4 sets a decomposed tag's
+    .attrs to None), so a later iteration calling .get("style", ...) on
+    that now-decomposed descendant raised AttributeError. Guarded with
+    `tag.decomposed` -- skip anything already torn down by an earlier
+    iteration instead of assuming every entry in the materialized list is
+    still live.
+    """
     soup = BeautifulSoup(html, "lxml")
     for tag in soup.find_all(["ix:header", "ix:hidden"]):
-        tag.decompose()
+        if not tag.decomposed:
+            tag.decompose()
     for tag in soup.find_all(style=True):
+        if tag.decomposed:
+            continue
         if "display:none" in tag.get("style", "").replace(" ", ""):
             tag.decompose()
     return soup

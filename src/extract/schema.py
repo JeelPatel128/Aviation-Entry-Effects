@@ -75,7 +75,9 @@ COMPETITIVE_STATEMENT_TOOL = {
                 "description": (
                     "The exact sentence or short passage from the excerpt that most directly "
                     "supports capacity_posture and pricing_posture. Must be copied verbatim, "
-                    "character for character, from the provided text -- not paraphrased or summarized."
+                    "character for character, from the provided text -- not paraphrased or summarized. "
+                    "Empty string \"\" if and only if both capacity_posture and pricing_posture are "
+                    "'not_stated' -- never a sentence describing the absence of relevant content."
                 ),
             },
             "confidence": {
@@ -93,11 +95,16 @@ COMPETITIVE_STATEMENT_TOOL = {
 
 SYSTEM_PROMPT = """You extract a single airline carrier's stated competitive and capacity posture from an excerpt of its SEC filing (10-K or 10-Q).
 
-The excerpt below is drawn from two parts of the filing: the "Competition" subsection of Item 1 (Business), and competitively-relevant paragraphs from Management's Discussion and Analysis (MD&A). Either part may be empty if that section wasn't found or didn't mention anything competitively relevant -- in that case, use "not_stated" for the posture fields rather than guessing.
+The excerpt below is drawn from two parts of the filing: the "Competition" subsection of Item 1 (Business), and competitively-relevant paragraphs from Management's Discussion and Analysis (MD&A). Either part may be empty if that section wasn't found.
 
-Call record_competitive_statement exactly once with your extraction. The verbatim_span field must be copied character-for-character from the excerpt -- do not paraphrase, summarize, or combine multiple sentences. If no single sentence captures the posture well, pick the sentence that comes closest and set confidence accordingly.
+There are two distinct cases where you will not have a real quote to extract, and each has its own exact required output -- do not mix them up or write commentary in either case:
 
-Base your extraction only on what the excerpt actually says. Do not use outside knowledge about the carrier's actual business performance or reputation."""
+1. Both parts are empty (marked "[No Competition section or competitively-relevant MD&A text was found in this filing.]"): set capacity_posture and pricing_posture to "not_stated", named_competitors and named_markets to empty lists, and verbatim_span to an empty string "".
+2. The excerpt has real text, but nothing in it actually describes the carrier's capacity growth plans or pricing/competitive response: set capacity_posture and pricing_posture to "not_stated" exactly as in case 1, and verbatim_span to an empty string "" -- do NOT write a sentence describing the absence of relevant content (e.g. do not write something like "No statements found regarding capacity or pricing posture"). An empty string is the only correct verbatim_span when there is nothing to quote, in both cases.
+
+Otherwise, when the excerpt does describe capacity or pricing posture: call record_competitive_statement with your extraction. The verbatim_span field must be copied character-for-character from the excerpt -- do not paraphrase, summarize, or combine multiple sentences, even when a paraphrase would read more smoothly. If no single sentence captures the posture well, pick the single sentence that comes closest, exactly as it appears in the excerpt, and set confidence accordingly rather than lightly editing it to fit better.
+
+Call record_competitive_statement exactly once. Base your extraction only on what the excerpt actually says. Do not use outside knowledge about the carrier's actual business performance or reputation."""
 
 
 def build_user_message(carrier: str, fiscal_period: str, competition_text: str, mdna_text: str) -> str:

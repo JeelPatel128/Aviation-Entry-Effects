@@ -11,7 +11,7 @@ This file is the memory across context resets. Trust it over recollection.
 | 2 | dbt modeling layer | Staging + intermediate + marts complete (nonstop-restricted, per the 2026-08-10 decision) — `fct_route_carrier_quarter`, `fct_route_quarter`, `dim_route` (+ snapshot), `dim_carrier` added 2026-08-10 (were missing). `dbt build`: 135 pass / 4 warn / 0 error, 139 tests. BigQuery cutover still blocked on GCP. |
 | 3 | Entry event construction | **Human gate PASSED on event validity (2026-08-10).** `fct_entry_events` final: 498 raw / 319 clean-cohort events / 17 quarters. **Primary grouping is now three-way (2026-08-13): sustained (160/16 quarters), seasonal (69/11 — below floor), transient (90/10 — below floor)** — the binary split was superseded once the seasonality diagnostic showed the "non-sustained" bucket mixed two distinct phenomena (on/off recurring service vs. permanent exit). Carrier concentration (F9+NK = 91%) and the F9-vs-NK transient-rate non-difference (z=0.92, p=0.36) both recorded correctly. |
 | 4 | Causal estimation | **Steps 1-4 run, reconciled, and reported (2026-08-13/14).** Headline: sustained entry produces a large, mostly-significant near-term fare decline (peak ~-$22 at relative period 2, fading by +8); transient shows no near-term effect and a significant positive rebound at +4/+8; seasonal is weak and noisy throughout. **The "simple, overall" ATT is not used as a headline number** — confirmed to average each cohort's entire observed post-treatment horizon unweighted, dominated by a long-horizon tail where entrant presence has decayed to a 43-70% band (Round 10 Item 1) — those cells substantially do not measure ongoing treatment. **Rambachan-Roth breakdown values, cross-validated via both the Python `honestdid` package and R's reference `HonestDiD` (via rpy2, agree to 3 sig figs): on-impact 0.40, peak 0.35, 0-8 average 0.15 — all well under M̄=1, average is the *least* robust of the three.** Joint pre-trend Wald test: rejects flatness for sustained (p=0.0108, proper full-covariance analytical test, confirmed by multiplier bootstrap at p=0.016-0.019; superseded an earlier p=0.0034 diagonal approximation, see Carry-overs) and transient (p<0.0001), borderline for seasonal (p=0.0521); 6/12 individual pre-period coefficients significant. Sun-Abraham estimator closely cross-validates the near-term C&S path; leave-one-out and 4 alternative entry/market-size thresholds all reproduce the same near-term negative path and the same overall-ATT dilution artifact. **Round 11 (2026-08-16): three candidate explanations for the pre-trend rejection tested, none resolves it.** Redesigned placebo (never-treated-only, 10 draws; truncated-window) comes back a clean null — the original Round 10 placebo is withdrawn as contaminated, but the real joint-test rejection is untouched by this and is if anything reinforced. Anticipation (A=1, A=2, via cohort-shift since the package has no native parameter) still rejects at both settings — the newly-reclassified periods are a relabeling of already-reported pre-period coefficients on a shifted base, not new evidence of incumbent behavior; the correct claim is that anticipation does not explain the rejection. Calendar-quarter regrouping of the raw group-time cells is *more* dispersed than the relative-period grouping, not less — no remediation triggered. **Net: near-term point estimate is robust across estimator/sample/threshold/carrier; the identifying assumption is not established and three independent attempts to explain the rejection away failed — the magnitude should be read as an upper bound on the causal effect, not a point estimate.** Full detail: `PROGRESS.md` Round 10-11. |
-| 5 | LLM extraction and eval | **Human gate reached (2026-08-17).** Pilot (10 docs) + full corpus run (244 of 248 remaining docs, 4 skipped/logged — a non-reproducing filer-specific parsing bug) both completed on Claude Haiku 4.5 via the Batch API. 254/258 filings processed, ~$0.48 of $5.00 spent. Verbatim-span rejection rate 6.3% (16/254) after finding and fixing 3 real bugs in the verification code itself (wrong comparison text, missing quote/dash normalization, missing case-folding) that had inflated a first-pass 13.9% — the residual 6.3% checked individually and found to be genuine (light paraphrasing; invented "nothing found" commentary in place of a quote), not further measurement artifacts. `eval/to_label.csv` built: 100 documents, stratified by carrier/year, verified zero populated labels. **Stopped here for hand-labeling, per instruction.** See `PROGRESS.md` Round 13. |
+| 5 | LLM extraction and eval | **Human gate reached (2026-08-17).** All 258 filings processed (0 skipped — the bs4 parsing bug that dropped 4 Sun Country filings in Round 13 was root-caused and fixed in Round 14, not just worked around) on Claude Haiku 4.5 via the Batch API. Total spend $0.9886 of $5.00. Prompt fix (Round 14) for a real defect — the model narrating "nothing found" instead of returning `not_stated`/empty-span — dropped the verbatim-span rejection rate from a first-pass 13.9% (measurement-bug-inflated, corrected to 6.3%) to a final **3.9% (10/258)**, made and re-run before any eval label existed. Disposition decided and implemented: ungrounded extractions are excluded from the future posture-to-entry-group analysis (`excluded_from_analysis` flag, 10/258), reasoned as a per-record quality gate analogous to `is_clean_cohort`. `eval/to_label.csv` built and verified blind: 100 documents, stratified by carrier/year, zero populated labels across all 9 schema columns. **Stopped here for hand-labeling, per instruction.** See `PROGRESS.md` Round 13-14. |
 | 6 | Decision layer (Streamlit) | NOT_STARTED |
 | 7 | Write-up and repo | NOT_STARTED |
 
@@ -3623,4 +3623,165 @@ pattern to `.env.*` (with an explicit `!.env.example` exception to keep
 the committed template tracked). Flagged to the user; the file itself
 was left for them to delete or keep.
 
-### Spend so far: ~$0.48 of $5.00 (pilot + full run). Ablations (~$0.65 estimated) not yet run — waiting on labels, since the ablation comparison needs the eval set's ground truth to mean anything.
+### Spend so far, Round 13: ~$0.48 of $5.00 (pilot + full run).
+
+## Round 14 (2026-08-17) — prompt fix, full re-run, root-caused the bs4 bug, disposition decision
+
+**Sequence, stated explicitly per instruction:** every change in this
+round — the prompt fix, the re-run, the bs4 root-cause fix, the
+disposition rule — was made and committed **before `eval/to_label.csv`
+had a single populated label.** `eval/to_label.csv` was built and
+verified empty in Round 13, before this round's work started, and
+nothing in this round touched it (see the "eval set is blind"
+verification below). Fixing a known defect discovered during
+development, before any ground truth exists to tune against, is
+ordinary engineering; the reverse sequence — read labels, then adjust
+the prompt — is not, and would have invalidated any precision number
+computed afterward. This round is the former, on the record.
+
+### Item 1 — prompt fix for the "invented commentary" defect
+
+**Root cause, precisely:** `SYSTEM_PROMPT` (schema.py) only told the
+model what to do when both extracted sections were empty ("use
+not_stated"). It said nothing about the case where sections have real
+text but none of it describes capacity/pricing posture — the Allegiant
+case from Round 13, where the model wrote its own sentence describing
+the absence of relevant content instead of quoting anything. That's a
+prompt gap, not a model failure to follow instructions that existed.
+
+**Fix:** `SYSTEM_PROMPT` now states both cases explicitly and requires
+the same output for each — `not_stated` on both posture fields and an
+**empty string** `verbatim_span`, never a written-out "nothing found"
+sentence. `verify.py`'s grounding check was updated to match: an empty
+span is only counted as correctly grounded when both posture fields are
+`not_stated` — an empty span paired with a real posture claim (a new
+pattern that showed up after the fix, see below) is *not* waved through
+just because the span is technically empty.
+
+### Full re-run, all 258 documents, one consistent prompt version
+
+Re-ran the entire corpus (not just the previously-flagged documents —
+simpler, and at ~$0.002/doc the incremental cost was negligible)
+through `run_full_corpus()` with no exclusions, so `full_run_results.json`
+is now one internally consistent dataset under the current prompt, not
+a patchwork of old-prompt and new-prompt extractions. **This supersedes
+`pilot_results.json`**, which still reflects the pre-fix prompt for its
+10 documents and should be read as historical only, not authoritative,
+from this point on.
+
+**New verbatim-span rejection rate: 10/258 (3.9%)**, down from 6.3%
+(16/254) before this round's fix. Total spend across every run this
+project has made: **$0.9886 of $5.00** (pilot $0.0216 + Round 13 full
+run $0.4557 + Round 14 full re-run $0.5047 + the 4-document SY
+completion run below $0.0066).
+
+### Checked whether the AAL paraphrase case (and others like it) persisted, as instructed — mixed, honestly reported
+
+The *specific* AAL document flagged in Round 13 (accession
+0000006201-23-000042) is now grounded — but not because the model
+stopped paraphrasing. Re-inspecting the extraction: the model this time
+judged that passenger-revenue/yield/RPM commentary describing what
+already happened doesn't actually constitute a *stated* capacity/pricing
+posture (a forward-looking intention), and returned `not_stated` with an
+empty span instead of force-fitting an extraction — arguably a more
+correct reading of the schema's intent than its first attempt, and a
+side effect of the stricter prompt rather than a targeted fix for this
+document.
+
+**But light paraphrasing did not disappear as a pattern** — 8 of the
+current 10 rejections have a real, substantive, non-empty span with a
+claimed posture, checked individually (not assumed): source text
+reworded, sentences combined, or a transition word altered (e.g. G4
+accession 0001362468-15-000009: the model's span continues "...leisure
+destinations. Although we..." where the source's next word is "We",
+starting a new sentence, not "Although we"). **This is reported as a
+genuine, if modest, model limitation, not chased further with more
+prompt engineering per instruction** — Haiku 4.5 lightly rewords
+extracted text some of the time even under an explicit, unambiguous
+"copy character for character" instruction.
+
+**A second, new pattern showed up in the other 2 of 10, not present
+before the fix:** empty `verbatim_span` paired with a real (non-
+`not_stated`) posture claim — e.g. G4 accession 0001362468-17-000006:
+`capacity_posture: "expanding"` with `verbatim_span: ""`. This reads as
+the model inferring a posture from the excerpt as a whole rather than
+one quotable sentence, then declining to force a single-sentence quote
+to fit — a real, distinct failure mode from the paraphrasing above (an
+unsupported assertion rather than a reworded one), surfaced by making
+the empty-span path easier for the model to reach for legitimately.
+Not a reason to revert the fix — 3.9% overall is still a large
+improvement over 6.3%/13.9% — but recorded honestly as its own category
+rather than folded into "paraphrasing."
+
+### The bs4 bug — root-caused and actually fixed this round, not just worked around
+
+Round 13 isolated per-document failures (skip and log) as a pragmatic
+call because the bug wasn't reproducing in isolated testing. This round,
+with the SAME 4 documents failing identically twice in a row across two
+full runs, the earlier "non-reproducing" conclusion was revisited rather
+than left standing — and this time it reproduced immediately by calling
+`extract_sections()` directly (the exact function used in the pipeline)
+instead of a hand-rebuilt equivalent.
+
+**Actual root cause:** `_clean_soup`'s style-attribute cleanup loop
+calls `.decompose()` on matched elements *while* iterating a
+pre-materialized `find_all(style=True)` result list. Sun Country's 2021
+filings (and, evidently, no other filer's template in this corpus) nest
+a style-tagged element *inside* another `display:none`-styled element.
+Decomposing the outer element also invalidates the inner one (bs4 sets
+a decomposed tag's `.attrs` to `None`) — so when the loop later reaches
+that already-decomposed inner tag, still sitting in the materialized
+list, `tag.get("style", "")` raises `AttributeError` on a `None`
+`.attrs`. Confirmed by direct reproduction, not inferred.
+
+**Fixed properly** (not by widening the try/except): guarded both
+cleanup loops in `_clean_soup` with `bs4`'s own `tag.decomposed`
+property, skipping anything already torn down by an earlier iteration.
+Re-ran the 4 previously-failing documents (a separate, cheap $0.0066
+batch, merged into the same `full_run_results.json` as the other 254)
+— **all 4 now extract and process cleanly.** `258/258 filings
+processed, 0 skipped` — the coverage gap from Round 13 is closed, not
+merely documented around.
+
+### Item 2 — disposition of failed-verification extractions: exclude, implemented
+
+**Recommendation: exclude, not keep-with-flag.** Reasoning: verbatim
+grounding functions as a per-record quality gate here, the same role
+`is_clean_cohort` plays for entry events in Module 3/4 — it's not an
+analytical specification choice between two equally legitimate options
+(unlike, say, a 500- vs. 250-passenger threshold), it's a check on
+whether a *specific record* is trustworthy enough to use at all. A
+record that fails it is either reworded from the source (can't confirm
+the posture judgment wasn't reworded along with the wording) or an
+unsupported assertion with no quote behind it at all (per the new
+pattern above) — neither is a record this project should be drawing a
+substantive conclusion from. The cost is small (3.9% of 258) and the
+project has 248 remaining records, no shortage of sample for the
+eventual posture-to-entry-group analysis.
+
+A sensitivity check (keep-with-flag, show the finding holds either way)
+was the alternative offered and was **not** additionally run: that
+check only makes sense once the posture-to-entry-group analysis itself
+exists to be sensitivity-tested, and it doesn't yet — this round only
+reaches the extraction and eval-gate stage, per the build plan's own
+sequencing. Recorded here so the decision isn't silently revisited
+later without this reasoning attached.
+
+**Implemented:** every record in `full_run_results.json` now carries
+`excluded_from_analysis` (`true` when `status != "succeeded"` or
+`verbatim_grounded` is `false`). **10 of 258 (3.9%) excluded, 248
+included** — the flag, not a prose description, is what any future
+join/analysis script should read.
+
+### Items 3-4 — eval blindness and stratification, verified
+
+Full findings reported to the user directly (not restated here in
+full): `eval/to_label.csv`'s exact 19 columns confirmed (10 reference +
+9 empty label columns, zero populated cells verified programmatically);
+model-prediction files exist elsewhere in the repo
+(`data/cache/sec_edgar/{pilot,full_run}_results.json`) but are not
+referenced by or adjacent to the eval CSV — disclosed to the user as a
+"don't open these while labeling" caution, not hidden; the one
+Round-13 backfill (SY/2021 -> G4/2023, 1 of 100 documents) was measured
+exactly by diffing the intended-first-100 stratified order against the
+actual-100-after-skip, not estimated.

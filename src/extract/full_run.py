@@ -85,7 +85,10 @@ def run_full_corpus(exclude_custom_ids: set[str] | None = None) -> None:
             continue
         extraction = tool_use.input
         source_text = meta.get("combined_source_text", "")
-        grounded = verbatim_span_is_grounded(extraction.get("verbatim_span", ""), source_text)
+        grounded = verbatim_span_is_grounded(
+            extraction.get("verbatim_span", ""), source_text,
+            capacity_posture=extraction.get("capacity_posture"), pricing_posture=extraction.get("pricing_posture"),
+        )
         if not grounded:
             n_rejected_verbatim += 1
         results.append({

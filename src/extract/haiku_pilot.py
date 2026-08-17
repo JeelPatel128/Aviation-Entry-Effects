@@ -197,7 +197,10 @@ def run_pilot() -> None:
             results.append({"custom_id": custom_id, "status": "no_tool_use"})
             continue
         extraction = tool_use.input
-        grounded = verbatim_span_is_grounded(extraction.get("verbatim_span", ""), meta["combined_source_text"])
+        grounded = verbatim_span_is_grounded(
+            extraction.get("verbatim_span", ""), meta["combined_source_text"],
+            capacity_posture=extraction.get("capacity_posture"), pricing_posture=extraction.get("pricing_posture"),
+        )
         if not grounded:
             n_rejected_verbatim += 1
         results.append({

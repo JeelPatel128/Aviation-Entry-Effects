@@ -49,7 +49,24 @@ def _normalize(text: str) -> str:
     return text.lower()
 
 
-def verbatim_span_is_grounded(span: str, source_text: str) -> bool:
-    if not span or not span.strip():
-        return False
+def verbatim_span_is_grounded(
+    span: str, source_text: str,
+    capacity_posture: str | None = None, pricing_posture: str | None = None,
+) -> bool:
+    """An empty verbatim_span is only valid when both posture fields are
+    "not_stated" -- the schema's own correct way of saying "nothing to
+    quote here" (see schema.py's SYSTEM_PROMPT, updated 2026-08-17 to
+    require exactly this instead of the model writing its own "nothing
+    found" commentary as a fake quote). An empty span paired with an
+    actual claimed posture is a real inconsistency (the model asserted
+    something without grounding it) and is NOT waved through just
+    because the span happens to be empty.
+
+    capacity_posture/pricing_posture are optional so existing callers
+    that only have the span can still get the old (stricter) behavior;
+    every current caller passes them.
+    """
+    span_stripped = (span or "").strip()
+    if not span_stripped:
+        return capacity_posture == "not_stated" and pricing_posture == "not_stated"
     return _normalize(span) in _normalize(source_text)
