@@ -4194,3 +4194,159 @@ letter of the threshold; using it well requires giving up most of what
 made the original question interesting), stated here rather than
 resolved silently -- proceeding on this basis in the next round unless
 told otherwise.
+
+## Round 18 (2026-08-19) — definitions ported, re-run, held-out set, input-mismatch quantified
+
+User disagreed with Round 17's narrow-binary recommendation: a
+disclosure-propensity binary can't answer whether stated *posture*
+predicts entry durability, and 68%/58% zero-shot accuracy is a floor,
+not a ceiling, given the model was working from four unexplained enum
+names against a rubric with eight written edge cases. Plan: port the
+rubric into the prompt, re-run, validate on a fresh held-out sample
+rather than the contaminated original 100.
+
+### 1. Definitions ported into the extraction prompt, verbatim
+
+`src/extract/schema.py`: added a `CATEGORY_DEFINITIONS` block, inserted
+into `SYSTEM_PROMPT`, containing the rubric's general principles and
+every field's definitions and edge-case rules (capacity_posture,
+pricing_posture, named_competitors, named_markets,
+seasonality_language) transcribed from `eval/labeling_rubric.md` with
+no new rules invented and nothing adjusted based on which Round 17
+cases failed — confirmed by writing this section directly from the
+rubric file, not from the miss list. Two rubric instructions that don't
+apply to the model were dropped rather than reworded into something new:
+"flag it" (the model has no flag field) became a direct resolution
+("use not_stated" / "use matching_competitors") rather than inventing a
+model-side flagging mechanism. Prompt grew from 2,085 to 6,575
+characters (~1,643 tokens) — negligible against the remaining budget.
+Diff available via `git diff` on this commit; the added block is
+`CATEGORY_DEFINITIONS` in `schema.py`, reproduced in full there.
+
+### 2. Full corpus re-run
+
+All 258 filings reprocessed under the definitions-ported prompt (one
+consistent dataset, superseding the Round 14 results the same way those
+superseded the pilot). **258/258 succeeded. Verbatim-span rejection
+rate: 3.1% (8/258)**, down slightly from 3.9% (10/258) before this
+round's prompt change — not the primary target of this change (that was
+category accuracy, not yet measurable without held-out labels), but
+consistent with a more constrained, better-specified prompt producing
+marginally cleaner extractions generally. Tokens: 969,363 in / 63,390
+out. Cost: $0.6432. **Total spend across every run to date: $2.0872 of
+$5.00.**
+
+No accuracy number is reported for this run against the original 100 —
+doing so would score the fix on the same documents that motivated it,
+exactly the circularity the user's plan is designed to avoid. The
+"zero-shot, explicit definitions" comparison-table row stays unfilled
+until the held-out labels exist.
+
+### 3. Input-mismatch quantification (the 17 `holding_fares` misses and other systematic misses)
+
+Systematic check, not just the 5 hand-pulled examples from Round 17:
+every case where a) the true label was a substantive (non-`not_stated`)
+value for `capacity_posture` or `pricing_posture`, and b) the model
+returned `not_stated` with a completely **empty** `verbatim_span`
+(meaning it found nothing at all, not that it extracted the wrong
+thing) -- **25 such cases** across both fields (a broader cut than the
+17 `holding_fares`-specific misses, since it also covers
+`capacity_posture`).
+
+A keyword-presence check against the excerpt actually given to the
+model (not the full filing) flagged 2 of 25 as containing zero
+plausible related keywords at all. **That undercounts real exposure**:
+manually checking a case the automated pass missed
+(`F9_0001670076-21-000033`) found its only keyword "hit" was the brand
+tagline "Low Fares Done Right," not substantive content -- the
+automated check can't tell a slogan from real posture language.
+
+Escalated to checking the **full raw filing** (not just the extracted
+excerpt) for these and related cases, to separate two distinct causes
+that a simple "model didn't get enough text" framing conflates:
+
+- **True label-traceability concern**: `F9_0001670076-23-000053`
+  (pricing, true=`holding_fares`) -- searched the entire 116,260-
+  character raw filing for any pricing-posture language; the only
+  matches were unrelated accounting uses of "discount" (debt
+  discounting). **Nothing in this filing supports the ground-truth
+  label**, not just nothing in the excerpt.
+- **Extraction-coverage gap, a different and more fixable problem**:
+  `F9_0001670076-22-000033` and `F9_0001670076-22-000059` (both
+  capacity, true=`reducing`/`expanding`) -- the full raw filings DO
+  contain clear capacity-posture language ("we have significantly
+  reduced capacity from our original plan," "reduced our flight
+  schedule to match demand levels"), but it falls **outside** what
+  `sec_section_extractor.py`'s Competition/MD&A boundaries captured.
+  The label is correct and supportable by the filing; the model simply
+  never saw the relevant paragraph. This is a section-extractor
+  coverage limitation, not a definitional or input-mismatch problem --
+  noted here, not fixed this round (out of scope: the instruction was
+  prompt/definitions only, no extractor changes).
+- `F9_0001670076-21-000033` (pricing, true=`holding_fares`): the only
+  pricing-adjacent language in the full raw filing reads as Item 1A
+  risk-factor boilerplate ("unfavorable economic conditions... limits
+  our ability to raise fares") -- exactly the category the rubric's own
+  general principle excludes ("risk-factor boilerplate does not
+  count"). Ambiguous rather than a clean instance of either failure
+  mode.
+
+**Final count: 4 of 25 (16%) empty-span misses show a real, verified
+"ground truth not supportable by what the model actually received"
+pattern** (or, in one case, not supportable by the *sections
+extracted*, though the *filing itself* would have supported it) --
+above the "more than a couple" threshold set for adding a README
+limitation. **All four are Frontier (F9) filings from the same narrow
+window, Q1 2021 through Q3 2022 (the COVID-recovery period)** -- a
+concentrated pattern tied to one carrier and one filing period, not a
+diffuse problem across the eval set. Recorded in README as an eval
+validity limitation, regardless of what the held-out run shows, per
+instruction.
+
+### 4. EDGAR link removed from the labeling app
+
+`eval/label_app.py`: the "Open full filing on SEC EDGAR" link is
+removed from the per-document view (was rendered next to the source
+text). Given item 3's finding, this link is a plausible mechanism by
+which the original 100's ground truth could reflect content the model
+never saw. Docstring and an in-app caption both updated to record why,
+not just what changed.
+
+### 5. Held-out eval set — a stratification bug found and fixed before it shipped
+
+`eval/holdout_to_label.csv`: 30 documents, no `source_url` column
+(removed at the data level, not just the app-rendering level, so the
+held-out set is blind by construction). Sampled from the 158 filings
+not in the original 100.
+
+**First attempt was badly skewed, caught before handing it off, not
+after:** filtering the original full-corpus stratified order down to
+its tail (documents 101-130) produced a held-out sample of **G4=2,
+NK=11, SY=6, WN=11, and zero AAL/B6/F9** -- the original 100's flat
+(carrier, year) round-robin, iterating alphabetically-sorted keys,
+happened to exhaust AAL/B6/F9's second-round picks before reaching G4's
+within the first 100, so continuing the same global sequence for the
+next 30 just picked up mid-exhaustion, not a representative draw of
+what remained. **Second attempt** (re-stratifying the remaining
+158-document pool as its own corpus, same flat algorithm) hit the
+identical structural problem in the other direction: **AAL=11, B6=11,
+F9=5, G4=3, zero NK/SY/WN**. The flat algorithm's alphabetical-key
+ordering makes it fine for a large draw (n=100 against ~65 strata,
+~1.5 passes) but unreliable for a small one (n=30) -- whichever
+carriers sort first dominate.
+
+**Fixed with a genuinely different algorithm** (`carrier_first_stratified_order`
+in `build_holdout_eval_set.py`): outer round-robin over carriers (so
+all 7 get a pick before any gets a second), inner round-robin over that
+carrier's years. Final sample: **AAL=4, B6=5, F9=4, G4=5, NK=4, SY=4,
+WN=4** (all 7 carriers represented, 4-5 each), years spread 2015-2025
+(one gap, 2017, at this small a sample size). Verified zero overlap
+with the original 100 and zero populated label cells across all 9
+schema columns before writing the file.
+
+### Still pending
+
+Held-out labels (user's), the "zero-shot, explicit definitions" row of
+the comparison table (needs the held-out labels to score against, not
+computed this round), and any join work -- all explicitly deferred per
+instruction.

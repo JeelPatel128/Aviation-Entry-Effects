@@ -16,6 +16,16 @@ script touches are eval/to_label.csv (read) and eval/labeled.csv
 (read + write). Grep this file for "quarantine" or "_results" if you
 want to confirm that yourself -- there should be no match.
 
+Round 18: removed the "Open full filing on SEC EDGAR" link that an
+earlier version of this app rendered next to the source text. Found,
+while diagnosing the eval shortfall (PROGRESS.md Round 17-18), at least
+one original-eval case where the ground-truth label could not be
+supported by the excerpt the model actually received, or in one case
+by anything in the raw filing at all -- meaning the labeler may have
+had access to information the model never saw. The link is gone so the
+held-out labels are blind-to-full-context by construction, not just by
+instruction.
+
 Run: streamlit run eval/label_app.py
 """
 from __future__ import annotations
@@ -126,7 +136,8 @@ st.caption(f"Document {idx + 1} of {n_docs}  —  {n_labeled} of {n_docs} labele
 
 st.header(f"{row['iata']}  —  {row['carrier_title']}")
 st.caption(f"doc_id: {doc_id}  |  {row['form']}  |  filed {row['filingDate']}  |  period ending {row['reportDate']}")
-st.markdown(f"[Open full filing on SEC EDGAR]({row['source_url']})")
+st.caption("Label only from the text shown below -- no link to the full filing, by design (Round 18: "
+           "the full-filing link was found to let ground truth reflect content the model never saw).")
 
 col1, col2 = st.columns(2)
 with col1:

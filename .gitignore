@@ -12,6 +12,8 @@ data/
 *.parquet
 !eval/to_label.csv
 !eval/labeled.csv
+!eval/holdout_to_label.csv
+!eval/holdout_labeled.csv
 !dbt/seeds/*.csv
 
 # Credentials / config

@@ -239,21 +239,62 @@ never ablate to check whether they helped; this project did, and they
 didn't. No further prompt variants were tried in search of a version
 where few-shot wins.
 
-**Collapsed-category diagnostic and path forward.** Given the four-way
-task's difficulty, four binary collapses of the same labels were
-computed post hoc (exploratory, not pre-specified — see `PROGRESS.md`
-Round 17): only one clears 85% precision — "did the carrier state *any*
-capacity posture, regardless of direction, vs. stating none"
-(92.2% precision, 71.2% recall). The three others, including both
-pricing collapses, do not. **The posture-to-entry-group join, if built,
-will proceed narrowly**: on the one collapse that clears the bar, which
-answers a real but much weaker question than the build plan originally
-posed (whether a carrier said *anything* about capacity plans, not
-whether it specifically claimed capacity discipline while cutting
-fares). The directional posture categories and both pricing collapses
-are not reliable enough, by this eval's own numbers, to support a
-substantive claim. See `PROGRESS.md` Round 17 for the full evidence and
-reasoning behind this call.
+**Collapsed-category diagnostic (Round 17) and why it wasn't the final
+answer.** Given the four-way task's difficulty, four binary collapses of
+the original 100 labels were computed post hoc: only one cleared 85%
+precision — "did the carrier state *any* capacity posture, regardless of
+direction, vs. stating none" (92.2% precision, 71.2% recall). The
+initial recommendation was to proceed on that binary alone. **Overruled,
+correctly**: a disclosure-propensity binary ("did the carrier say
+anything") can't answer whether stated *posture* predicts entry
+durability — the research question needs the direction, not just
+whether something was said. The eval numbers were also judged a floor,
+not a ceiling: the extraction prompt had never actually defined the
+categories (bare enum names only) against a rubric with eight written
+edge-case rules, so 68%/58% zero-shot accuracy was measuring an unfair
+comparison as much as it was measuring the model.
+
+**Definitions ported into the extraction prompt, verbatim, before
+looking at any specific failure (Round 18).** The rubric's category
+definitions and edge-case rules — including the decided calls
+("we will not add capacity" is `disciplined` not `reducing`; results
+are not postures; hub lists are not `named_markets`; seasonality means
+service design, not demand patterns — were transcribed into the prompt
+exactly as written, not rewritten or tuned against which cases had
+failed. All 258 filings were reprocessed under the new prompt
+(verbatim-span rejection rate 3.1%, down slightly from 3.9%; total
+project spend $2.09 of $5.00). **Accuracy against the original 100 was
+deliberately not recomputed** — scoring the fix on the documents that
+motivated it would be circular. A fresh 30-document held-out sample
+(`eval/holdout_to_label.csv`, stratified across all 7 carriers and
+across 2015-2025, zero overlap with the original 100) is prepared for
+independent validation once labeled; the comparison table (zero-shot
+bare-enum vs. zero-shot with definitions vs. both few-shot variants)
+will be filled in and reported whichever way it lands once those labels
+exist — not before.
+
+**Eval validity limitation: labeler and model may have seen different
+context, on a specific and identifiable subset.** The original labeling
+app rendered a link to the full SEC filing next to the extracted
+excerpt; the rubric doesn't restrict labeling to only the shown text.
+Checked systematically, not just by inspection: of 25 cases where the
+model returned a fully empty extraction (`not_stated`, empty
+`verbatim_span`) against a true substantive label, checking the
+*entire raw filing* (not just the excerpt given to the model) found 4
+(16%) where the ground truth is not well-supported by what the model
+actually received — one case where the label isn't traceable to
+anything in the filing at all, two where the filing supports the label
+but the relevant text falls outside this project's Competition/MD&A
+section-extraction boundaries (a real, separate section-extractor
+coverage gap, not fixed this round), and one resting on Item 1A
+risk-factor boilerplate the rubric's own rules say shouldn't count.
+**All four are Frontier filings from the same narrow window (Q1
+2021-Q3 2022, the COVID-recovery period)** — a concentrated pattern,
+not a diffuse one, but real. The "open full filing" link has been
+removed from `eval/label_app.py`, and the held-out CSV has no
+`source_url` column at all, so this specific exposure can't recur —
+recorded here regardless, since it affects how much weight the original
+100's numbers should carry.
 
 See `aviation_entry_effects_build_plan.md` for full scope and
 `PROGRESS.md` for build status, design decisions, and their reasoning.
