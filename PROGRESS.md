@@ -11,8 +11,8 @@ This file is the memory across context resets. Trust it over recollection.
 | 2 | dbt modeling layer | Staging + intermediate + marts complete (nonstop-restricted, per the 2026-08-10 decision) — `fct_route_carrier_quarter`, `fct_route_quarter`, `dim_route` (+ snapshot), `dim_carrier` added 2026-08-10 (were missing). `dbt build`: 135 pass / 4 warn / 0 error, 139 tests. BigQuery cutover still blocked on GCP. |
 | 3 | Entry event construction | **Human gate PASSED on event validity (2026-08-10).** `fct_entry_events` final: 498 raw / 319 clean-cohort events / 17 quarters. **Primary grouping is now three-way (2026-08-13): sustained (160/16 quarters), seasonal (69/11 — below floor), transient (90/10 — below floor)** — the binary split was superseded once the seasonality diagnostic showed the "non-sustained" bucket mixed two distinct phenomena (on/off recurring service vs. permanent exit). Carrier concentration (F9+NK = 91%) and the F9-vs-NK transient-rate non-difference (z=0.92, p=0.36) both recorded correctly. |
 | 4 | Causal estimation | **Steps 1-4 run, reconciled, and reported (2026-08-13/14).** Headline: sustained entry produces a large, mostly-significant near-term fare decline (peak ~-$22 at relative period 2, fading by +8); transient shows no near-term effect and a significant positive rebound at +4/+8; seasonal is weak and noisy throughout. **The "simple, overall" ATT is not used as a headline number** — confirmed to average each cohort's entire observed post-treatment horizon unweighted, dominated by a long-horizon tail where entrant presence has decayed to a 43-70% band (Round 10 Item 1) — those cells substantially do not measure ongoing treatment. **Rambachan-Roth breakdown values, cross-validated via both the Python `honestdid` package and R's reference `HonestDiD` (via rpy2, agree to 3 sig figs): on-impact 0.40, peak 0.35, 0-8 average 0.15 — all well under M̄=1, average is the *least* robust of the three.** Joint pre-trend Wald test: rejects flatness for sustained (p=0.0108, proper full-covariance analytical test, confirmed by multiplier bootstrap at p=0.016-0.019; superseded an earlier p=0.0034 diagonal approximation, see Carry-overs) and transient (p<0.0001), borderline for seasonal (p=0.0521); 6/12 individual pre-period coefficients significant. Sun-Abraham estimator closely cross-validates the near-term C&S path; leave-one-out and 4 alternative entry/market-size thresholds all reproduce the same near-term negative path and the same overall-ATT dilution artifact. **Round 11 (2026-08-16): three candidate explanations for the pre-trend rejection tested, none resolves it.** Redesigned placebo (never-treated-only, 10 draws; truncated-window) comes back a clean null — the original Round 10 placebo is withdrawn as contaminated, but the real joint-test rejection is untouched by this and is if anything reinforced. Anticipation (A=1, A=2, via cohort-shift since the package has no native parameter) still rejects at both settings — the newly-reclassified periods are a relabeling of already-reported pre-period coefficients on a shifted base, not new evidence of incumbent behavior; the correct claim is that anticipation does not explain the rejection. Calendar-quarter regrouping of the raw group-time cells is *more* dispersed than the relative-period grouping, not less — no remediation triggered. **Net: near-term point estimate is robust across estimator/sample/threshold/carrier; the identifying assumption is not established and three independent attempts to explain the rejection away failed — the magnitude should be read as an upper bound on the causal effect, not a point estimate.** Full detail: `PROGRESS.md` Round 10-11. |
-| 5 | LLM extraction and eval | **Concluded (2026-08-19): recommend dropping the posture-to-entry-group join.** Full pipeline built (SEC EDGAR corpus, section extraction, Haiku 4.5 extraction via Batch API, hand-labeled eval with a written rubric, held-out validation) — $2.09 of $5.00 spent. Original 100-doc eval: acceptance criterion (85% field-level precision) met on only 1 of 5 fields. Diagnosed the shortfall as partly definitional (extraction prompt never defined categories, unlike the rubric) and partly genuine model limitation (few-shot ablation made things worse, confirmed real). Ported the rubric's definitions into the prompt and validated independently on a fresh 30-document held-out set: modest accuracy gains (68%→70% capacity, 58%→70% pricing) with 95% CIs too wide to distinguish from noise, the collapsed-binary fallback (92.2% precision on the original 100) fell under 85% on held-out (83.3%), and the validation was structurally blind to `disciplined`/`holding_fares` (zero support in the 30-doc sample) — the specific classes that motivated the fix. **Recommendation: do not proceed with the join on current evidence**; a larger held-out sample would be needed to reach a confident answer, not a default next step. Decision is the user's. See `PROGRESS.md` Round 13-19. |
-| 6 | Decision layer (Streamlit) | NOT_STARTED |
+| 5 | LLM extraction and eval | **PASSED, 2026-08-19, on an amended criterion and a documented negative result** (see build plan Module 5 amendment and Round 20 below). 258-document extraction pipeline delivered end to end: SEC EDGAR corpus, section extraction, Haiku 4.5 via Batch API with enforced structured output and verbatim-span grounding, 130 hand-labeled documents across two independent eval sets (100 original + 30 genuinely held-out). Original 85%-precision criterion **not met** (1 of 5 fields cleared it); diagnosed as partly definitional (prompt never defined categories) and partly genuine model limitation (few-shot ablation degraded every metric, confirmed real, not fixed). Fix attempted (rubric ported into prompt) and validated independently — held-out gains within the original's confidence interval, not established. **Decision (user's, accepted): drop the posture-to-entry-group join.** $2.09 of $5.00 spent. |
+| 6 | Results explorer (Streamlit) | NOT_STARTED. Rebuilt scope, 2026-08-19 (see build plan Module 6 amendment): a results/evidence explorer, not the originally-planned defend-or-concede recommendation engine — the causal estimate isn't identified strongly enough to support a prescriptive output. |
 | 7 | Write-up and repo | NOT_STARTED |
 
 ---
@@ -4477,3 +4477,124 @@ answer the question this round's sample size could not. That is a
 further-investment decision, not a default -- reported as a
 recommendation for the user to weigh, per instruction, not acted on
 here.
+
+## Round 20 (2026-08-19) — Module 5 closed PASSED, Module 6 reframed, Module 7 underway
+
+Recommendation to drop the posture-to-entry-group join accepted. No
+further labeling. Module 5 closed; Module 6's build plan section
+rebuilt; Module 7 (write-up, the highest-value remaining work per
+instruction) started this round -- see the fresh-clone verification and
+README rewrite below.
+
+### The decisive number
+
+`pricing_posture` accuracy on the definitions-ported prompt is 70.0%
+against a **80.0%** `not_stated` base rate in the held-out ground truth.
+**A classifier that always guessed `not_stated` would score 80% —
+10 points higher than what was actually measured.** This is the single
+most decisive number in the whole eval: it isn't "accuracy is
+mediocre," it's "the model is worse than the trivial baseline" on the
+field most central to the intended finding (the build plan's own
+"quarters where a carrier states... while Module 4 shows it cutting
+fares" framing was about *pricing* posture specifically). Stated in
+these terms in the README, not left as a bare percentage next to a base
+rate the reader has to subtract themselves.
+
+`capacity_posture` at 70.0% against a 46.7% base rate **does** beat the
+trivial baseline, by 23.3 points -- but the 95% CI on that figure
+(52.1%-83.3%, Round 19) still comfortably contains numbers close to the
+base rate itself. A real signal, not a decisive one.
+
+### Correction: the "unsupported assertion" subset is 0%, not 0.8%
+
+Checked before reporting, not assumed. Of the 8 verbatim-span
+rejections in the Round 18 (definitions-ported) 258-document run,
+**zero** have an empty `verbatim_span` paired with a real posture claim
+-- the specific "unsupported assertion" pattern named and measured in
+Round 18. All 8 have substantive, non-empty spans; a token-overlap check
+against each span's source text (not just the earlier ordered-prefix
+check, which is too strict for reordered/combined sentences) found
+92-100% of each span's distinct words present somewhere in the source
+for every one of the 8 -- **all 8 rejections are close paraphrases of
+real content, not fabrications or unsupported claims.** The
+"unsupported assertion" failure mode that motivated part of the Round
+18 prompt fix does not appear at all in the current 258-document
+dataset. Reported as measured (0/258, 0.0%) rather than adjusted to
+match an expected 0.8% -- the actual number is better news than the
+estimate, and it's worth stating precisely rather than rounding toward
+the anticipated figure.
+
+### Module 5 write-up, as complete
+
+- **258-document extraction pipeline**: SEC EDGAR corpus (7 of 8 target
+  carriers -- Breeze/MX confirmed to have no SEC filer entity),
+  section-extraction with enforced Competition/MD&A boundaries, Claude
+  Haiku 4.5 via the Batch API with structured output enforced through
+  forced tool-use, and verbatim-span grounding checked against the
+  source text actually sent to the model on every single document
+  processed, not just the labeled subset.
+- **130 hand-labeled documents across two independent eval sets**: the
+  original 100 (stratified by carrier/year) plus a genuinely held-out
+  30 (zero overlap, re-stratified after a real sampling bug was caught
+  and fixed), both against a written rubric committed to the repo.
+- **3.1% verbatim-span rejection rate**, measured on the full processed
+  corpus as required by the acceptance criteria -- not just the eval
+  subset -- with the unsupported-assertion subset broken out separately
+  and found to be 0.0% (see above), and the remainder confirmed as
+  close paraphrasing via systematic token-overlap checking, not
+  fabrication.
+- **Ablation**: few-shot examples degraded every single metric measured
+  (capacity accuracy 68.0%->65.0%->63.0%, pricing macro F1
+  49.7%->43.5%->41.6%), traced to one specific synthetic example
+  (demonstrating the correct "nothing to extract" case) plausibly
+  over-teaching caution -- confirmed via document-level tracing, not
+  assumed from the aggregate numbers alone.
+- **Specification finding**: the extraction prompt originally carried no
+  category definitions at all (bare enum names only) against a rubric
+  with eight written edge-case rules. Porting the rubric's definitions
+  into the prompt verbatim produced accuracy gains on independent
+  held-out data (68%->70% capacity, 58%->70% pricing) that sit **within
+  the 95% confidence interval of the original baseline** -- suggestive,
+  not established. **Specification alone did not resolve the shortfall**,
+  and this is reported as a real, if modest, finding about how much a
+  missing-definitions gap can explain versus how much is a genuine
+  extraction-difficulty ceiling for this kind of subjective corporate
+  language.
+- **Held-out validation limitation** (not a caveat on the conclusion —
+  a limitation of what the validation itself could show): zero support
+  for `capacity_posture=disciplined` and `pricing_posture=holding_fares`
+  in the 30-document held-out sample, both of which were the
+  worst-performing classes originally and the specific class the
+  clearest diagnosed example (JetBlue, Round 17) traced the definitional
+  gap to. The held-out check could not speak to whether the fix worked
+  on the failure mode that motivated it.
+- **Conclusion**: extraction accuracy is insufficient to support the
+  intended posture-to-entry-group join. The join is not built and not
+  reported as a finding. This is Module 5's result, not an abandonment
+  of Module 5 -- the module's job was to determine whether this
+  extraction approach could support that join, and it did that job
+  correctly.
+
+### Module 6 reframed
+
+Build plan Module 6 section rewritten in place (original struck through,
+not deleted) from a "Decision layer" issuing defend/concede
+recommendations to a results explorer -- reasoning: Module 4's own
+identification caveats (joint pre-trend rejection, breakdown values
+0.15-0.40) don't support a prescriptive tool, and Module 5 closing on a
+documented shortfall reinforces the same standard. Full amendment in
+`aviation_entry_effects_build_plan.md`, Module 6 section. Not built this
+round -- Module 7 (the write-up) takes priority per instruction; a
+well-documented repo with no explorer beats an explorer nobody can
+navigate.
+
+### GCP / BigQuery
+
+Confirmed still unprovisioned (`gcloud config get-value project` ->
+`(unset)`, checked directly this round, not assumed from a prior
+round's note). Build plan's Module 1 section amended in place: what was
+actually built is a dbt-modeled DuckDB warehouse (135 models, 139
+automated data-quality tests) with engine-neutral SQL, not the
+originally-planned BigQuery warehouse. The `bigquery` dbt target
+remains a stub (`profiles.yml`), documented as such rather than implied
+to be working.

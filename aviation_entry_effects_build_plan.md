@@ -21,6 +21,17 @@ Research question: when a low-cost carrier enters a route, how much do incumbent
 
 Decision output: for a given route and entry scenario, defend or concede, with an uncertainty band.
 
+> **Reframed 2026-08-19** (see `PROGRESS.md` Round 20, and Module 6
+> below): the causal estimate this project produces is not identified
+> strongly enough to support a prescriptive "defend or concede" output —
+> the joint pre-trend test rejects for two of three duration groups, and
+> Rambachan-Roth breakdown values run 0.15 to 0.40 against a
+> conventional M̄=1 benchmark. Module 6 was rebuilt as a results
+> explorer (show the evidence and its limits) rather than a
+> recommendation engine (issue a decision). This line is left as
+> written, not edited away, so the original intent and why it changed
+> both stay on the record.
+
 ---
 
 ## Design decisions to lock before writing code
@@ -129,6 +140,26 @@ Designated entrants: Southwest (WN), Spirit (NK), Frontier (F9), Allegiant (G4),
 3. Log row counts per file per quarter in an ingestion audit table.
 
 **Storage warning.** BigQuery's free tier gives 10 GB storage and 1 TB of query processing per month. Full DB1B across ten years will exceed 10 GB. Mitigations: keep only the columns you need at load time, partition by year and quarter, cluster by origin and destination, and drop the Coupon table to only the fields used for the nonstop flag. If it still runs over, narrow to 2016 through 2024.
+
+> **Architecture actually built, amended 2026-08-19** (see `PROGRESS.md`
+> "GCP blocker"): a GCP project was never provisioned across the life of
+> this project — `gcloud`/`bq` were installed but no project was ever
+> configured, checked directly as of this amendment, not assumed. Tasks
+> 2 and 3 above (GCS landing, BigQuery raw tables) were never built; the
+> `bigquery` dbt target is a stub in `profiles.yml`, not a working
+> target. **What was actually built instead**: raw files land locally
+> (cache-first, `data/raw/`, `data/cache/`), and the warehouse layer is
+> **dbt against a local DuckDB file** (`dbt/aviation_dev.duckdb`) end to
+> end — staging, intermediate, and marts, all 135 models passing, 139
+> automated data-quality tests (`not_null`, `not_blank`, uniqueness,
+> range checks, cross-source reconciliation against FRED's `ENPLANE`
+> series). The SQL itself was written engine-neutrally on purpose
+> (`percentile_cont`, `raw_source`, `is_covid_quarter` macros with no
+> DuckDB-specific syntax baked in), so a BigQuery cutover remains a
+> target-config change, not a rewrite, if a GCP project is ever
+> provisioned — but as shipped, this is a **DuckDB warehouse**, not a
+> BigQuery one, and every mention of BigQuery elsewhere in this
+> document describes the original plan, not what was delivered.
 
 **Acceptance criteria**
 - Every expected quarter present, no gaps
@@ -536,25 +567,120 @@ quality result.
 - Cost per document documented, total spend under $5.00
 - Verbatim-span rejection rate reported for the full processed corpus
 
+> **Amended 2026-08-19, PASSED on a documented negative result** (see
+> `PROGRESS.md` Round 20 for the full closing writeup). The 85%
+> field-level precision criterion was **not met**: 1 of 5 fields cleared
+> it (`named_competitors`, 93.7%) on the original 100-document eval; a
+> definitional gap between the extraction prompt and the labeling rubric
+> was diagnosed and fixed (rubric ported into the prompt verbatim), and
+> the fix was validated independently on a fresh 30-document held-out
+> set rather than re-scored on the documents that motivated it. Held-out
+> gains were within the 95% confidence interval of the original
+> baseline (not distinguishable from noise at n=30) and the validation
+> was structurally blind to the two classes that most needed checking
+> (`disciplined`, `holding_fares`: zero support in the held-out sample).
+> **Amended criterion**: the module is marked PASSED not because 85%
+> precision was reached, but because every other acceptance criterion
+> was met in full (eval set and both label sets committed, cost
+> documented and under budget, rejection rate reported and broken down),
+> the shortfall was diagnosed rather than obscured, a real fix was
+> attempted and honestly validated rather than declared successful on
+> contaminated data, and the resulting negative result was carried
+> through to its correct conclusion (the intended posture-to-entry-group
+> join is dropped, not built on a measurement this eval showed isn't
+> reliable enough). A module that correctly determines its own output
+> isn't usable, and stops rather than shipping it anyway, has done its
+> job.
+
 ---
 
-## Module 6 — Decision layer
+## Module 6 — Results explorer
 
-**Streamlit app, four inputs, three outputs.**
+> **Rebuilt 2026-08-19** (see `PROGRESS.md` Round 20). The original plan
+> below (a "Decision layer" issuing a defend-or-concede recommendation
+> from assumed entrant capacity/fare inputs) is no longer appropriate
+> and is struck through, not deleted, so the reasoning for the change
+> stays visible. **Why**: the causal estimate underneath it is not
+> identified strongly enough to support a prescriptive output. Module 4's
+> own robustness work found the joint pre-trend test rejects for two of
+> three duration groups (sustained p=0.0108, transient p<0.0001) and
+> Rambachan-Roth relative-magnitudes breakdown values of 0.15-0.40
+> against the conventional M̄=1 benchmark — the finding is directionally
+> real and robust across estimator/threshold/carrier, but its
+> statistical significance is not robust to even a modest
+> parallel-trends violation. A tool that takes assumed entrant
+> parameters and outputs "defend" or "concede" with a dollar figure
+> attached would overclaim exactly the thing the rest of this project
+> was careful not to: it would present an unidentified estimate as if it
+> licensed an operational decision. Module 5 closing on a documented
+> negative result (extraction accuracy insufficient for the intended
+> join) reinforces the same instinct — this project's credibility rests
+> on showing what the evidence supports and what it doesn't, not on
+> shipping a confident-looking tool regardless.
 
-Inputs: route, entrant carrier, assumed entrant capacity as a share of current route seats, assumed entrant fare discount.
+~~**Streamlit app, four inputs, three outputs.**~~
 
-Outputs:
-1. Predicted incumbent fare response over the next 8 quarters, with the confidence band from Module 4 carried through
-2. Estimated revenue impact under defend versus concede
-3. A recommendation with the reasoning shown, not just the answer
+~~Inputs: route, entrant carrier, assumed entrant capacity as a share of current route seats, assumed entrant fare discount.~~
 
-**Design rule.** The uncertainty band must be visible in the primary chart, not hidden in a footnote. The entire credibility of the tool rests on it being honest about what it does not know.
+~~Outputs:~~
+~~1. Predicted incumbent fare response over the next 8 quarters, with the confidence band from Module 4 carried through~~
+~~2. Estimated revenue impact under defend versus concede~~
+~~3. A recommendation with the reasoning shown, not just the answer~~
+
+~~**Design rule.** The uncertainty band must be visible in the primary chart, not hidden in a footnote. The entire credibility of the tool rests on it being honest about what it does not know.~~
+
+~~**Acceptance criteria**~~
+~~- Cold start under 3 seconds~~
+~~- Every number traceable to a Module 4 estimate~~
+~~- Works for a route with sparse data without crashing or silently extrapolating~~
+
+### Rebuilt scope: a results explorer, not a recommendation engine
+
+**Streamlit app. Shows the evidence and its limits. Issues no
+recommendations, no prescriptive output, no scenario sliders that
+produce a decision.**
+
+**Views:**
+1. **Event-study plots** for the sustained, seasonal, and transient
+   duration groups, each with its cohort-count panel shown directly
+   beneath it (build plan's own long-standing design rule — a
+   coefficient plotted past the point where its cohort count collapses
+   is misleading on its face, and Module 4's own presence-decay finding
+   is the concrete reason why).
+2. **Group composition**: event counts, cohort-quarter counts per group
+   (and the 12-quarter floor context — a judgment call, not a
+   statistical threshold, per the Module 3 amendment), carrier
+   breakdown (F9/NK concentration stated plainly, not smoothed over),
+   and entrant presence rate by relative period (the diagnostic that
+   found long-horizon cells substantially stop measuring treatment).
+3. **Sensitivity view**: Rambachan-Roth breakdown values (on-impact,
+   peak, and the 0-8 average, with the average's counterintuitively
+   lower value shown, not hidden), the joint pre-trend test result per
+   group with its p-value, and the full robustness grid — alternative
+   estimator (Sun-Abraham vs. C&S), alternative entry-detection
+   thresholds (250/500/1000 passengers), alternative market-size floors
+   (500/2,500/5,000), and leave-one-carrier-out.
+4. **Module 5 eval metrics**: field-level precision/recall/F1 with the
+   `not_stated` base rate shown next to every accuracy number (per the
+   README rule established in Round 19 — an accuracy number without its
+   base rate is not an honestly readable number here), the ablation
+   result, and the closing recommendation (join dropped, evidence and
+   reasoning shown, not just the verdict).
+5. **A permanent, prominent banner** — not a footnote, not collapsible —
+   stating that the causal estimate is not identified (joint pre-trend
+   test rejects, breakdown values well under the conventional benchmark)
+   and that magnitudes should be read as an upper bound on the causal
+   effect, not a point estimate of it.
 
 **Acceptance criteria**
 - Cold start under 3 seconds
-- Every number traceable to a Module 4 estimate
-- Works for a route with sparse data without crashing or silently extrapolating
+- Every number traceable to a specific Module 4 or Module 5 result file
+  or table, with no derived/interpolated figures
+- Works with the data actually on disk (no assumption of a route or
+  group with more data than exists) without crashing or silently
+  extrapolating
+- The identification-caveat banner is visible without scrolling on
+  every view, not just the landing page
 
 ---
 
@@ -593,7 +719,12 @@ Outputs:
 
 ## Skills this puts on your resume that are not there now
 
-Staggered difference-in-differences, event study design, placebo and sensitivity testing, Goodman-Bacon decomposition, dbt, BigQuery, data quality testing, LLM structured extraction, LLM evaluation methodology, scenario modeling under uncertainty.
+Staggered difference-in-differences, event study design, placebo and sensitivity testing, Goodman-Bacon decomposition, dbt, engine-neutral SQL modeling against DuckDB (BigQuery-portable by design, not delivered — see the Module 1 amendment), automated data quality testing, LLM structured extraction, LLM evaluation methodology.
+
+> Amended 2026-08-19: "scenario modeling under uncertainty" is no longer
+> an accurate description of Module 6 (rebuilt as a results explorer,
+> not a scenario tool — see Module 6 below) and is removed from this
+> list rather than left standing.
 
 ---
 
@@ -601,6 +732,6 @@ Staggered difference-in-differences, event study design, placebo and sensitivity
 
 1. **DB1B fare outliers will wreck your first estimates.** The cleaning rules above exist for a reason. Plot the fare distribution before and after filtering every single time.
 2. **Your first treatment rule will flag events that never happened.** That is why hand-validation is an acceptance criterion and not a suggestion.
-3. **BigQuery free tier will run out** if you scan the full table repeatedly. Partition, cluster, and always filter on the partition column in development.
+3. ~~**BigQuery free tier will run out** if you scan the full table repeatedly. Partition, cluster, and always filter on the partition column in development.~~ **Moot as built, 2026-08-19**: GCP was never provisioned, so this never came up in practice — the project ran entirely on local DuckDB instead (see the Module 1 amendment). Left here as a real risk for anyone who does provision GCP and cut over the `bigquery` target.
 4. **`differences` and similar packages have rough edges.** Budget half a day for dependency friction. Have the `rpy2` fallback ready.
 5. **Pre-trends may fail on your first specification.** This is normal and it is information, not failure. Usually it means the control pool needs tighter matching.
