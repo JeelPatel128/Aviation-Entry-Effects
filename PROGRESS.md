@@ -3969,3 +3969,228 @@ question, connecting this extraction work to Module 4's causal finding)
 has not been started. Whether to proceed given the acceptance-criterion
 shortfall above is the user's call to make with these numbers in hand,
 not a decision made here.
+
+## Round 17 (2026-08-19) — two diagnostics on the shortfall, collapsed metrics, recommendation
+
+No prompt change and no re-run this round, per instruction — everything
+below is computed from labels and predictions already on disk.
+
+### Diagnostic 1 — side-by-side definitions
+
+**The extraction prompt (`schema.py`) does not actually define the
+categories.** Checked directly, not assumed: the only text the model
+ever sees for `capacity_posture`/`pricing_posture` is the JSON tool
+schema's one-line descriptions ("The carrier's stated capacity growth
+posture" / "...pricing/competitive response posture") plus the bare
+enum value names themselves. There is no equivalent, anywhere in the
+prompt, of the rubric's per-value definitions or any of its eight
+written edge cases (historical-vs-forward-looking, boilerplate
+exclusion, results-vs-posture, the `defending_share`/`matching_competitors`
+ambiguity rule, the "yield management as general capability" exclusion,
+etc.). The model is inferring category boundaries from four bare enum
+names per field with no worked examples in the zero-shot prompt at all.
+**This is a real, structural gap between the two specifications, not a
+minor wording difference** — confirmed before looking at a single
+document.
+
+**Divergences identified, with the direction each pushes:**
+
+| Rubric rule | Prompt equivalent | Direction of the gap |
+|---|---|---|
+| "Capacity numbers reported as results, no forward statement -> `not_stated`" | No equivalent instruction | Prompt has no basis to distinguish a results recap from a plan; pushes the model toward extracting historical figures as if they were posture (over-extraction) |
+| "'We will not add capacity' -> `disciplined`, not `reducing`" | No equivalent | Model has to guess this distinction unaided; plausible source of `disciplined`<->`reducing` confusion |
+| "'Focused on yield' / 'pricing discipline' -> `holding_fares`" | No equivalent; nothing tells the model "holding_fares" covers *raising* fares, not just flat fares | Pushes toward under-extraction of `holding_fares` specifically -- the bare name suggests "keeping fares the same," not the rubric's broader "maintaining or raising" definition |
+| "'Yield management' as a general capability -> `not_stated`" | No equivalent | Prompt has no basis to exclude generic capability-speak; pushes toward over-extraction into some pricing category |
+| "`defending_share` vs. `matching_competitors`: defending implies initiative, matching implies reactive policy; if ambiguous, `matching_competitors`" | No equivalent | Model has no tie-breaking rule; plausible source of the `defending_share`<->`matching_competitors` confusion measured below |
+| "'We compete on price' as a business-model description -> `not_stated`. Too generic." | No equivalent | Pushes toward over-extraction on generic positioning language |
+
+Every identified divergence is an *omission* in the prompt (the rubric's
+specific exclusion/edge-case rules have no counterpart), not a case
+where the two specifications actively contradict each other. That
+matters for the verdict below.
+
+### Diagnostic 1 — confusion matrices: mixed, not cleanly concentrated
+
+**`capacity_posture`** (rows=true, cols=predicted):
+
+| true\\pred | expanding | disciplined | reducing | not_stated |
+|---|---|---|---|---|
+| expanding (41) | 27 | 1 | 0 | 13 |
+| disciplined (9) | 4 | 3 | 1 | 1 |
+| reducing (16) | 1 | 2 | 8 | 5 |
+| not_stated (34) | 3 | 1 | 0 | 30 |
+
+**`pricing_posture`**:
+
+| true\\pred | defending_share | holding_fares | matching_competitors | not_stated |
+|---|---|---|---|---|
+| defending_share (23) | 14 | 2 | 0 | 7 |
+| holding_fares (20) | 6 | 3 | 2 | 9 |
+| matching_competitors (12) | 4 | 0 | 5 | 3 |
+| not_stated (45) | 7 | 2 | 0 | 36 |
+
+**Verdict: mixed, not the clean "everything collapses to `not_stated`"
+story the definitional hypothesis predicted.** Of `holding_fares`'s 17
+misses, 9 (53%) went to `not_stated` -- a plurality, consistent with the
+hypothesis -- but 8 (47%) went to a *different substantive category*
+(6 to `defending_share`, 2 to `matching_competitors`), which the
+definitional-omission story doesn't explain on its own. Two real,
+distinct concentration patterns are visible instead: (1) a large,
+roughly symmetric `defending_share`<->`not_stated` confusion (7 cases
+each direction) and (2) `matching_competitors` errors concentrating
+specifically toward `defending_share` (4 of 7 wrong `matching_competitors`
+predictions) -- exactly the boundary the rubric itself calls out as
+ambiguous ("if ambiguous, `matching_competitors`"). **Errors concentrate
+in specific, identifiable cells, which rules out "scattered/random," but
+the concentration is a mix of the definitional-omission pattern and a
+second, genuine category-boundary difficulty the rubric already knew
+was hard.**
+
+### Diagnostic 1 — the 17 missed `holding_fares` cases, categorized
+
+| Predicted | Count | Cases |
+|---|---|---|
+| `not_stated` (empty span) | 6 | genuine complete misses -- no text extracted at all |
+| `not_stated` (non-empty span, capacity-topic text) | 3 | model extracted *something* but the wrong topic, missing pricing language elsewhere in the excerpt |
+| `defending_share` (plausible holding_fares-adjacent text) | 2 | real category-boundary ambiguity, could reasonably go either way |
+| `defending_share` (text unrelated to pricing at all) | 2 | genuine model error -- extracted irrelevant capacity/operational text |
+| `matching_competitors` (textbook matching_competitors language per the rubric's own definition) | 2 | model's answer arguably *more* consistent with the written rubric than the ground-truth label |
+| `defending_share` (business-model/generic positioning language) | 2 | text matches the rubric's own explicit "too generic -> not_stated" exclusion; **neither** the model's answer nor the ground-truth label matches what the rubric says to do here |
+
+**Five examples, full text, for direct judgment** (all quoted from
+`eval/to_label.csv`'s actual excerpt -- the same text the model saw):
+
+1. **AAL 10-K, 2016** (`AAL_0001193125-16-474605`) -- Competition
+   section: *"We have often elected to match discount or promotional
+   fares initiated by other air carriers in certain markets in order to
+   compete in those markets. Most airlines will quickly match price
+   reductions in a particular market."* Ground truth: `holding_fares`.
+   Model: `matching_competitors`, using this exact sentence. Per the
+   rubric's own definition ("`matching_competitors`: Explicitly matches
+   competitor pricing as policy"), the model's read looks at least as
+   defensible as the label.
+
+2. **JetBlue 10-K, 2015** (`B6_0001158463-15-000013`) -- MD&A: *"Our
+   objective is to optimize our fare mix to increase our overall average
+   fare while continuing to provide our customers with competitive
+   fares."* Ground truth: `holding_fares`. Model: `defending_share`,
+   using this exact sentence. This reads as a near match to the rubric's
+   own `holding_fares` example ("we are focused on yield") -- a genuine
+   model miscategorization, and the clearest single piece of evidence
+   that the prompt's missing "holding_fares covers raising fares too"
+   guidance (row 3 of the table above) is doing real damage.
+
+3. **Allegiant 10-Q, 2023** (`G4_0001362468-23-000042`) -- MD&A reports
+   *"Total average fare of $142.31, up 8.1 percent year-over-year"* as a
+   headline result, then goes on to discuss fuel costs, a Boeing
+   aircraft order, and pilot union negotiations. Ground truth:
+   `holding_fares`. Model: `defending_share`, quoting a sentence about
+   *maintenance delays and air traffic control* -- unrelated to pricing
+   entirely. **The model's answer is a clear extraction error** (wrong
+   topic). Separately: the ground-truth label's likely basis (the fare
+   increase figure) is a reported *result*, which the rubric's own
+   pricing rule ("fares declined due to competitive pressure ->
+   `not_stated`, that is an outcome not a posture") would, by the same
+   logic applied to an increase instead of a decrease, also suggest
+   should be `not_stated` -- a plausible small inconsistency in rubric
+   application, noted neutrally, not as a criticism of 100 documents
+   labeled under a real time budget.
+
+4. **Spirit 10-Q, 2019** (`NK_0001498710-19-000060`) -- MD&A: *"We focus
+   on value-conscious travelers who pay for their own travel, and our
+   business model is designed to deliver what our guests want: low
+   fares... We compete based on total price."* Ground truth:
+   `holding_fares`. Model: `defending_share`, quoting "We compete based
+   on total price." **This is the rubric's own stated edge case almost
+   verbatim** ("'We compete on price' as a business-model description ->
+   `not_stated`. Too generic.") -- by the rubric's own written rule,
+   *neither* answer is correct; the correct label per the rubric's own
+   text appears to be `not_stated`.
+
+5. **Frontier 10-Q, 2021** (`F9_0001670076-21-000033`) -- the entire
+   extracted MD&A excerpt (2,075 characters, the full text, not a
+   truncated preview) is COVID-19 recovery narrative and contains no
+   pricing-posture statement about Frontier's own fare behavior at all,
+   beyond the one-line tagline "Low Fares Done Right" at the very top.
+   Ground truth: `holding_fares`. Model: `not_stated`, empty span.
+   **A real, separate methodological finding, not covered by either the
+   definitional or genuine-error hypothesis**: `eval/to_label.csv`
+   includes a `source_url` link to the full filing (and
+   `eval/label_app.py` rendered it as a clickable link), and the rubric
+   does not explicitly restrict the labeler to only the excerpted text.
+   If the ground truth for this document reflects content read from the
+   full filing rather than the excerpt the model was given, this isn't a
+   model error or a definitional gap -- it's an **input mismatch**: the
+   two are being scored against different amounts of information. Spot-
+   checked the other 5 empty-span `holding_fares` misses for the same
+   pattern: their excerpts *do* contain fare/yield/pricing keywords
+   (unlike this one), so this doesn't appear to be the dominant
+   explanation across the miss set, but it is confirmed present in at
+   least this one case and worth flagging as a real caveat on how
+   directly comparable model-vs-label really are.
+
+**Combined read on Diagnostic 1**: genuinely mixed. Of the 17 misses:
+roughly 4 look like clear model extraction/categorization errors, 4 look
+at least as consistent with the model's answer as with the label (a
+rubric-application question, not a model failure), 6 are complete misses
+with no text extracted (mostly with real pricing language present in the
+excerpt, so likely genuine model misses, except the one input-mismatch
+case above), and 3 sit on a genuine category boundary the rubric itself
+flags as hard. **The single most concrete, well-evidenced finding is
+example 2 (JetBlue): the prompt's missing definition of `holding_fares`
+as covering both flat *and rising* fares is a real, fixable gap that
+directly explains at least one clean miss.**
+
+### Diagnostic 2 — collapsed-category metrics (exploratory, computed after seeing the four-way results, not pre-specified)
+
+| Collapse | Base rate | Accuracy | Precision | Recall | F1 |
+|---|---|---|---|---|---|
+| capacity: `expanding` vs. rest | 41.0% | 78.0% | 77.1% | 65.9% | 71.1% |
+| **capacity: any stated vs. `not_stated`** | 66.0% | 77.0% | **92.2%** | 71.2% | 80.3% |
+| pricing: any stated vs. `not_stated` | 55.0% | 72.0% | 80.0% | 65.5% | 72.0% |
+| pricing: competitive response vs. (`holding_fares`/`not_stated`) | 35.0% | 73.0% | 60.5% | 65.7% | 63.0% |
+
+**Exactly one of the four collapses clears 85% precision**: "capacity:
+any stated vs. `not_stated`" at 92.2% (71.2% recall, F1 80.3%). All three
+others fall short, including the pricing collapses most directly related
+to the build plan's own "finding to look for" (a carrier saying
+`holding_fares`/`disciplined` while Module 4 shows it cutting fares) --
+best pricing collapse is 80.0% precision, under the bar.
+
+### Recommendation
+
+**Neither of the user's two "no collapse clears 85%" branches applies
+literally** -- one does clear it. But applying that branch mechanically
+would overstate what's actually usable: the collapse that clears 85%
+(capacity, any-stated-vs-not) throws away the *direction* of the
+capacity signal (expanding vs. disciplined vs. reducing), which is
+exactly the information the build plan's own research question needs
+("does a carrier's stated posture predict entry durability" requires
+knowing *which* posture, not just whether one was stated). And pricing
+-- arguably the more central field to the intended finding, since it's
+about fare behavior specifically -- does not clear 85% under any
+collapse tested.
+
+**Recommendation: proceed to the join, but narrowly, and only on the one
+collapse that actually clears the bar.** Use "capacity: any stated
+posture vs. `not_stated`" (92.2% precision) as the sole extracted signal
+joined against Module 4's `duration_group`. Do not use the directional
+capacity categories (`expanding`/`disciplined`/`reducing`) or either
+pricing collapse as inputs to any substantive claim -- none of them
+clear the precision bar, and using them anyway would mean building a
+causal-adjacent finding on a measurement this eval just showed is not
+reliable enough to trust. The resulting join answers a real but much
+narrower question than the build plan originally posed: not "does
+stated *disciplined capacity* predict transient entry," but "does making
+*any* forward capacity statement at all, in either direction, predict
+entry durability" -- a weaker, more exploratory finding, reported as
+such rather than dressed up as the original research question. The
+four-way results and this narrowing are reported together as the
+finding about task difficulty and specification ambiguity that the user's
+first branch calls for.
+
+This is a judgment call under genuine ambiguity (one collapse clears the
+letter of the threshold; using it well requires giving up most of what
+made the original question interesting), stated here rather than
+resolved silently -- proceeding on this basis in the next round unless
+told otherwise.

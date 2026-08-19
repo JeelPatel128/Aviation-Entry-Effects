@@ -180,18 +180,80 @@ processed on Claude Haiku 4.5; 100 hand-labeled against a written rubric
 `seasonality_language`) — **field-level precision above 85%, the build
 plan's stated acceptance criterion, is met on only 1 of the 5** (named
 competitors, 93.7%; the two posture fields and seasonality land in the
-56-68% range). Per-class recall is uneven in the direction a `not_stated`-
-heavy label distribution would predict: the model recalls `not_stated`
-correctly 80-88% of the time, well above every substantive posture
-class, with `holding_fares` recall specifically at only 15%. An
-ablation testing whether few-shot examples would help found the
-opposite — few-shot underperformed zero-shot on every single metric,
-confirmed as a real effect (not a scoring artifact) by tracing specific
-documents where it flipped a correct extraction to an incorrect one.
-The posture-to-entry-group join that would connect this extraction work
-to Module 4's causal finding has not been built yet, pending a decision
-on how to proceed given this shortfall. See `PROGRESS.md` Round 16 for
-full field-by-field numbers.
+56-68% range).
+
+**Read per-class recall, not accuracy — the headline number is
+flattered by how common `not_stated` is.** `not_stated` makes up 34%
+of `capacity_posture` labels and 45% of `pricing_posture` labels, and
+the model recalls it correctly 80-88% of the time — well above every
+substantive posture class. `holding_fares` recall specifically is 15%
+(3 of 20 correct). A model that leaned on the base rate would already
+look decent on overall accuracy without actually distinguishing the
+substantive categories from each other; every accuracy number in this
+project's Module 5 reporting is paired with the per-class breakdown for
+exactly this reason.
+
+**Definitional finding: two independently-written specifications of the
+same categories disagree more than expected, and at least one specific
+case traces directly to it.** The extraction prompt never actually
+defines what `expanding`/`disciplined`/`reducing` or
+`defending_share`/`holding_fares`/`matching_competitors` mean beyond the
+bare enum names — no worked examples, none of the rubric's eight written
+edge cases (historical-vs-forward-looking, boilerplate exclusion,
+results-vs-posture, generic-business-model exclusion). Checked directly
+against the confusion matrices: the disagreement isn't the clean "model
+defaults everything to `not_stated`" story that hypothesis predicted —
+errors split roughly evenly between defaulting to `not_stated` and
+picking a *different* substantive category — but a clean example
+confirms the definitional gap is doing real damage regardless. JetBlue's
+2015 10-K MD&A states: *"Our objective is to optimize our fare mix to
+increase our overall average fare while continuing to provide our
+customers with competitive fares."* The rubric maps this to
+`holding_fares` ("maintaining or raising fare levels... 'focused on
+yield'"); the model extracted this exact sentence but called it
+`defending_share` — a plausible read if you only have the name
+"holding_fares" to go on, since it doesn't obviously suggest "raising"
+fares is included. See `PROGRESS.md` Round 17 for the full side-by-side
+comparison and all divergences identified.
+
+**Ablation: few-shot examples made every metric worse, not better —
+confirmed real, not an artifact, and reported as measured.** Testing
+whether adding worked examples to the prompt would help found the
+opposite of the usual expectation: capacity accuracy 68.0% -> 65.0% ->
+63.0% (zero-shot -> few-shot -> few-shot+grounding), pricing macro F1
+49.7% -> 43.5% -> 41.6%, and every other metric moved the same
+direction. Verified this wasn't a scoring bug by tracing individual
+documents: American Airlines' 2015 10-K states "total capacity increased
+2.2%, as compared to 2013" — zero-shot correctly extracted this and
+labeled `capacity_posture=expanding` (matching the ground truth);
+few-shot returned an empty `verbatim_span` and `not_stated` for the
+identical excerpt. The mechanism is visible in the data: `not_stated`
+recall held flat or *rose* under both few-shot variants while every
+substantive class's recall fell. The likely cause is one of four
+synthetic few-shot examples that demonstrates the correct "nothing to
+extract, even though competition is mentioned" case — plausibly
+over-weighted by the model relative to how rarely that judgment call
+should actually apply, teaching it to be *more* trigger-happy about
+`not_stated`, not less. Most practitioners who add few-shot examples
+never ablate to check whether they helped; this project did, and they
+didn't. No further prompt variants were tried in search of a version
+where few-shot wins.
+
+**Collapsed-category diagnostic and path forward.** Given the four-way
+task's difficulty, four binary collapses of the same labels were
+computed post hoc (exploratory, not pre-specified — see `PROGRESS.md`
+Round 17): only one clears 85% precision — "did the carrier state *any*
+capacity posture, regardless of direction, vs. stating none"
+(92.2% precision, 71.2% recall). The three others, including both
+pricing collapses, do not. **The posture-to-entry-group join, if built,
+will proceed narrowly**: on the one collapse that clears the bar, which
+answers a real but much weaker question than the build plan originally
+posed (whether a carrier said *anything* about capacity plans, not
+whether it specifically claimed capacity discipline while cutting
+fares). The directional posture categories and both pricing collapses
+are not reliable enough, by this eval's own numbers, to support a
+substantive claim. See `PROGRESS.md` Round 17 for the full evidence and
+reasoning behind this call.
 
 See `aviation_entry_effects_build_plan.md` for full scope and
 `PROGRESS.md` for build status, design decisions, and their reasoning.
