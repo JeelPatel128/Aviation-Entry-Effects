@@ -37,3 +37,7 @@ dbt/.user.yml
 .vscode/
 .idea/
 .labeling_quarantine/
+
+# Local agent tooling (empty cache dirs, not project content)
+.agents/
+.claude/

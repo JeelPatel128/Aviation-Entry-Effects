@@ -11,7 +11,7 @@ This file is the memory across context resets. Trust it over recollection.
 | 2 | dbt modeling layer | Staging + intermediate + marts complete (nonstop-restricted, per the 2026-08-10 decision) — `fct_route_carrier_quarter`, `fct_route_quarter`, `dim_route` (+ snapshot), `dim_carrier` added 2026-08-10 (were missing). `dbt build`: 135 pass / 4 warn / 0 error, 139 tests. BigQuery cutover still blocked on GCP. |
 | 3 | Entry event construction | **Human gate PASSED on event validity (2026-08-10).** `fct_entry_events` final: 498 raw / 319 clean-cohort events / 17 quarters. **Primary grouping is now three-way (2026-08-13): sustained (160/16 quarters), seasonal (69/11 — below floor), transient (90/10 — below floor)** — the binary split was superseded once the seasonality diagnostic showed the "non-sustained" bucket mixed two distinct phenomena (on/off recurring service vs. permanent exit). Carrier concentration (F9+NK = 91%) and the F9-vs-NK transient-rate non-difference (z=0.92, p=0.36) both recorded correctly. |
 | 4 | Causal estimation | **Steps 1-4 run, reconciled, and reported (2026-08-13/14).** Headline: sustained entry produces a large, mostly-significant near-term fare decline (peak ~-$22 at relative period 2, fading by +8); transient shows no near-term effect and a significant positive rebound at +4/+8; seasonal is weak and noisy throughout. **The "simple, overall" ATT is not used as a headline number** — confirmed to average each cohort's entire observed post-treatment horizon unweighted, dominated by a long-horizon tail where entrant presence has decayed to a 43-70% band (Round 10 Item 1) — those cells substantially do not measure ongoing treatment. **Rambachan-Roth breakdown values, cross-validated via both the Python `honestdid` package and R's reference `HonestDiD` (via rpy2, agree to 3 sig figs): on-impact 0.40, peak 0.35, 0-8 average 0.15 — all well under M̄=1, average is the *least* robust of the three.** Joint pre-trend Wald test: rejects flatness for sustained (p=0.0108, proper full-covariance analytical test, confirmed by multiplier bootstrap at p=0.016-0.019; superseded an earlier p=0.0034 diagonal approximation, see Carry-overs) and transient (p<0.0001), borderline for seasonal (p=0.0521); 6/12 individual pre-period coefficients significant. Sun-Abraham estimator closely cross-validates the near-term C&S path; leave-one-out and 4 alternative entry/market-size thresholds all reproduce the same near-term negative path and the same overall-ATT dilution artifact. **Round 11 (2026-08-16): three candidate explanations for the pre-trend rejection tested, none resolves it.** Redesigned placebo (never-treated-only, 10 draws; truncated-window) comes back a clean null — the original Round 10 placebo is withdrawn as contaminated, but the real joint-test rejection is untouched by this and is if anything reinforced. Anticipation (A=1, A=2, via cohort-shift since the package has no native parameter) still rejects at both settings — the newly-reclassified periods are a relabeling of already-reported pre-period coefficients on a shifted base, not new evidence of incumbent behavior; the correct claim is that anticipation does not explain the rejection. Calendar-quarter regrouping of the raw group-time cells is *more* dispersed than the relative-period grouping, not less — no remediation triggered. **Net: near-term point estimate is robust across estimator/sample/threshold/carrier; the identifying assumption is not established and three independent attempts to explain the rejection away failed — the magnitude should be read as an upper bound on the causal effect, not a point estimate.** Full detail: `PROGRESS.md` Round 10-11. |
-| 5 | LLM extraction and eval | **Human gate reached (2026-08-17).** All 258 filings processed (0 skipped — the bs4 parsing bug that dropped 4 Sun Country filings in Round 13 was root-caused and fixed in Round 14, not just worked around) on Claude Haiku 4.5 via the Batch API. Total spend $0.9886 of $5.00. Prompt fix (Round 14) for a real defect — the model narrating "nothing found" instead of returning `not_stated`/empty-span — dropped the verbatim-span rejection rate from a first-pass 13.9% (measurement-bug-inflated, corrected to 6.3%) to a final **3.9% (10/258)**, made and re-run before any eval label existed. Disposition decided and implemented: ungrounded extractions are excluded from the future posture-to-entry-group analysis (`excluded_from_analysis` flag, 10/258), reasoned as a per-record quality gate analogous to `is_clean_cohort`. `eval/to_label.csv` built and verified blind: 100 documents, stratified by carrier/year, zero populated labels across all 9 schema columns. **Stopped here for hand-labeling, per instruction.** See `PROGRESS.md` Round 13-14. |
+| 5 | LLM extraction and eval | **Eval scored (2026-08-19); acceptance criterion NOT met.** All 258 filings processed via Claude Haiku 4.5 (Batch API), $1.444 of $5.00 spent. 100/100 hand labels collected (rubric at `eval/labeling_rubric.md`) and scored on 5 fields. **Field-level precision above 85% (build plan acceptance criterion) is met on only 1 of 5 fields** (`named_competitors`, 93.7%) — `capacity_posture` (67.5%), `pricing_posture` (56.2%), `seasonality_language` (65.2%), and `named_markets` (68.3%) all fall short. Per-class recall is uneven: `not_stated` recall (80-88%) well exceeds every substantive class, `holding_fares` recall specifically only 15.0%. Ablation (zero-shot vs. few-shot vs. few-shot+grounding) found few-shot **underperforms** zero-shot on every metric — verified as a real effect (traced to specific document-level flips), not a scoring bug, and reported as measured rather than iterated toward a better-looking result. Posture-to-entry-group join not yet started — stopped per instruction to report the eval first. See `PROGRESS.md` Round 13-16. |
 | 6 | Decision layer (Streamlit) | NOT_STARTED |
 | 7 | Write-up and repo | NOT_STARTED |
 
@@ -3836,3 +3836,136 @@ that path anyway, since the user moved them to `.labeling_quarantine/`
 (now gitignored) before this round started; the app has no code path
 that reads from that directory either, checked by grep across the
 file, not just by omission.
+
+## Round 16 (2026-08-19) — eval scored: 100/100 labeled, ablation run, acceptance criterion NOT met
+
+`eval/labeled.csv` complete: 100/100 documents, 0 flagged. Ground-truth
+`not_stated` base rates: capacity 34%, pricing 45%, both-not_stated on
+22% of documents -- under the rubric's own 60% threshold for needing
+extra emphasis on per-class recall, reported prominently below anyway,
+per instruction. `data/cache/sec_edgar/{pilot,full_run}_results.json`
+moved back from `.labeling_quarantine/` now that labeling is done.
+
+### Scoring implementation (`src/extract/eval_score.py`)
+
+Scores exactly the 5 fields decided in Round 15
+(`capacity_posture`, `pricing_posture`, `named_competitors`,
+`named_markets`, `seasonality_language`). Per-class precision/recall/F1
+and a full confusion matrix for both posture fields; standard binary
+P/R/F1 for `seasonality_language`; list fields scored as a set-overlap
+problem (TP/FP/FN pooled across all 100 documents, not averaged
+per-document first) under two explicit, separately-reported rules:
+**exact** (case-sensitive, as-written) and **normalized** (lowercased,
+whitespace-collapsed) -- both rules are reported for every list field,
+not just whichever looks better.
+
+**Exact and normalized came out numerically identical on both list
+fields.** Checked this wasn't a bug in the normalization function before
+reporting it as a real finding: a synthetic test
+(`['Southwest Airlines'] vs ['southwest airlines']`) confirms
+`normalized` correctly matches case/whitespace variants that `exact`
+correctly misses. On the real 100-document set, every disagreement
+between model and human is a genuinely different item (extra or
+missing), not a casing/whitespace artifact -- both labeler and model
+extract proper nouns from the same source text, so a match is either
+clean or the item is different/absent entirely. Reported as a real,
+if modest, finding: for this task, the "which matching rule" choice
+turned out not to matter, which is itself informative.
+
+### Field-level results (zero-shot, the production prompt)
+
+| Field | Metric | Result | not_stated base rate |
+|---|---|---|---|
+| `capacity_posture` | Accuracy 68.0%, macro P 67.5%, macro R 59.4%, macro F1 61.2% | | 34.0% |
+| `pricing_posture` | Accuracy 58.0%, macro P 56.2%, macro R 49.4%, macro F1 49.7% | | 45.0% |
+| `seasonality_language` | P 65.2%, R 45.5%, F1 53.6% | | base rate (True) 33.0% |
+| `named_competitors` | P 93.7%, R 67.6%, F1 78.5% (normalized rule) | | -- |
+| `named_markets` | P 68.3%, R 40.7%, F1 51.0% (normalized rule) | | -- |
+
+**Per-class recall, reported prominently as instructed, not folded into
+accuracy:**
+
+| capacity_posture | support | recall |
+|---|---|---|
+| expanding | 41 | 65.9% |
+| disciplined | 9 | **33.3%** |
+| reducing | 16 | 50.0% |
+| not_stated | 34 | 88.2% |
+
+| pricing_posture | support | recall |
+|---|---|---|
+| defending_share | 23 | 60.9% |
+| holding_fares | 20 | **15.0%** |
+| matching_competitors | 12 | 41.7% |
+| not_stated | 45 | 80.0% |
+
+**The `not_stated` base-rate warning the rubric asked to watch for is
+confirmed, not hypothetical: `not_stated` recall (88.2% capacity,
+80.0% pricing) is well above every substantive class's recall on both
+fields, and `holding_fares` recall specifically (15.0%, 3 of 20 correct)
+is close to a coin flip's worth of signal above zero.** Overall accuracy
+(68.0% / 58.0%) reads better than the model's actual ability to
+distinguish the substantive classes from each other -- exactly the
+distortion the rubric flagged in advance.
+
+### Acceptance criterion check: field-level precision above 85% -- **not met**
+
+Stated plainly, not minimized. Of the 5 scored fields, only
+`named_competitors` clears 85% precision (93.7%, normalized rule).
+`capacity_posture` (67.5% macro precision), `pricing_posture` (56.2%),
+`seasonality_language` (65.2%), and `named_markets` (68.3%, normalized)
+all fall short, several by a wide margin. **The build plan's Module 5
+acceptance criterion is not met on this eval as measured.** This is
+reported here precisely so it's visible before any downstream analysis
+gets built on these extractions, not discovered later.
+
+### Ablation: few-shot and few-shot+grounding both underperform zero-shot -- reported as found, not chased toward a better number
+
+| Metric | zero-shot | few-shot | few-shot+grounded |
+|---|---|---|---|
+| capacity_posture accuracy | 68.0% | 65.0% | 63.0% |
+| capacity_posture macro F1 | 61.2% | 53.6% | 52.6% |
+| pricing_posture accuracy | 58.0% | 57.0% | 57.0% |
+| pricing_posture macro F1 | 49.7% | 43.5% | 41.6% |
+| seasonality_language F1 | 53.6% | 46.8% | 44.4% |
+| named_competitors F1 (normalized) | 78.5% | 76.3% | 76.0% |
+| named_markets F1 (normalized) | 51.0% | 41.0% | 44.0% |
+
+**Every metric got worse, not better, going zero-shot -> few-shot ->
+few-shot+grounding.** Not the expected direction, and reported exactly
+as measured rather than only reporting the ablation that helped.
+
+**Verified this is a real effect, not a scoring bug**, by diffing
+individual documents where zero-shot got `capacity_posture` right and
+few-shot flipped it to `not_stated`: e.g. accession
+0001193125-15-061145 (AAL), ground truth `expanding`, zero-shot
+correctly extracted "total capacity increased 2.2%, as compared to
+2013" with `capacity_posture=expanding`; few-shot returned an empty
+`verbatim_span` and `not_stated` for the same excerpt. **Mechanism,
+visible in the confusion matrices**: `not_stated` recall stayed flat or
+rose under both ablation variants (capacity 88.2% in all three; pricing
+80.0% -> 93.3% -> 93.3%) while every substantive class's recall fell.
+The four synthetic few-shot examples in `ablation_prompts.py` include
+one demonstrating the correct "nothing to extract, even though
+competition is mentioned" case (Example 3) -- plausibly over-weighted
+by the model relative to how rarely that exact judgment call should
+actually apply, pushing it toward *more* false `not_stated` calls, not
+fewer. This is a real, reportable finding about this specific few-shot
+design, not a general claim that few-shot never helps -- but it is what
+was measured, and it is reported as measured, not iterated on. Per
+instruction, no further prompt variants were tried in search of a
+version where few-shot wins.
+
+### Spend: $1.4440 of $5.00
+
+Pilot $0.0216 + full run $0.4557 + $0.5047 (Round 14 re-run) + $0.0066
+(Round 14 SY completion) + few-shot ablation $0.2236 + few-shot+grounded
+ablation $0.2318.
+
+### Explicitly not yet done, per instruction to stop and report first
+
+The posture-to-entry-group join (build plan's actual Module 5 research
+question, connecting this extraction work to Module 4's causal finding)
+has not been started. Whether to proceed given the acceptance-criterion
+shortfall above is the user's call to make with these numbers in hand,
+not a decision made here.

@@ -172,6 +172,27 @@ support carrier-specific inference for any of them individually**,
 Southwest included: 4 events is not enough to say anything about "the
 Southwest Effect" one way or the other.
 
+**Module 5 (LLM extraction from SEC filings): eval scored, acceptance
+criterion not met, stated plainly rather than downplayed.** 258 filings
+processed on Claude Haiku 4.5; 100 hand-labeled against a written rubric
+(`eval/labeling_rubric.md`). Scored on 5 fields (`capacity_posture`,
+`pricing_posture`, `named_competitors`, `named_markets`,
+`seasonality_language`) — **field-level precision above 85%, the build
+plan's stated acceptance criterion, is met on only 1 of the 5** (named
+competitors, 93.7%; the two posture fields and seasonality land in the
+56-68% range). Per-class recall is uneven in the direction a `not_stated`-
+heavy label distribution would predict: the model recalls `not_stated`
+correctly 80-88% of the time, well above every substantive posture
+class, with `holding_fares` recall specifically at only 15%. An
+ablation testing whether few-shot examples would help found the
+opposite — few-shot underperformed zero-shot on every single metric,
+confirmed as a real effect (not a scoring artifact) by tracing specific
+documents where it flipped a correct extraction to an incorrect one.
+The posture-to-entry-group join that would connect this extraction work
+to Module 4's causal finding has not been built yet, pending a decision
+on how to proceed given this shortfall. See `PROGRESS.md` Round 16 for
+full field-by-field numbers.
+
 See `aviation_entry_effects_build_plan.md` for full scope and
 `PROGRESS.md` for build status, design decisions, and their reasoning.
 
