@@ -267,11 +267,45 @@ project spend $2.09 of $5.00). **Accuracy against the original 100 was
 deliberately not recomputed** — scoring the fix on the documents that
 motivated it would be circular. A fresh 30-document held-out sample
 (`eval/holdout_to_label.csv`, stratified across all 7 carriers and
-across 2015-2025, zero overlap with the original 100) is prepared for
-independent validation once labeled; the comparison table (zero-shot
-bare-enum vs. zero-shot with definitions vs. both few-shot variants)
-will be filled in and reported whichever way it lands once those labels
-exist — not before.
+across 2015-2025, zero overlap with the original 100) validated it
+independently instead.
+
+**Held-out result (Round 19): a real limitation on what this
+validation can show, before any accuracy number.** `capacity_posture=disciplined`
+and `pricing_posture=holding_fares` — the two worst-performing classes
+in the original diagnosis, and the specific class the JetBlue example
+above traces to — have **zero true instances in the 30-document
+held-out sample**. This validation cannot say whether the fix helped on
+the failure mode that motivated it; every number below covers only the
+other three-quarters of the task.
+
+| Condition | capacity acc | pricing acc | seasonality F1 |
+|---|---|---|---|
+| Zero-shot, bare enums (n=100) | 68.0% | 58.0% | 53.6% |
+| Zero-shot, definitions (n=30) | 70.0% | 70.0% | 42.9% |
+| Few-shot examples (n=100) | 65.0% | 57.0% | 46.8% |
+| Few-shot + grounding (n=100) | 63.0% | 57.0% | 44.4% |
+
+**The definitions row is measured on a different, much smaller sample,
+and its 95% confidence intervals (52.1%-83.3% for both posture fields)
+comfortably contain the n=100 baseline** — the apparent gains are
+suggestive, not established, and seasonality got worse (both within
+noise at this sample size, reported either way). The collapsed binary
+that cleared 85% precision on the original 100 (capacity: any stated
+posture vs. none) does **not** clear it on held-out data either (83.3%,
+95% CI 55.2%-95.3%, TP=10/FP=2 of 12 predicted-positive) — the two CIs
+overlap, so the drop isn't proven real, but the fallback plan's own
+validation landed under the bar it was chosen for clearing.
+
+**Recommendation: do not proceed with the posture-to-entry-group join
+on the evidence in hand.** Neither the directional posture fields nor
+the collapsed binary hold up cleanly under independent validation, and
+the validation that exists cannot speak to the specific failure mode
+(`holding_fares`) that justified the whole prompt-fix effort. A larger
+held-out sample (enough to get real `disciplined`/`holding_fares`
+support) is the defensible path if the join is wanted badly enough to
+be worth further spend — not a default. See `PROGRESS.md` Round 19 for
+the full field-by-field results and reasoning.
 
 **Eval validity limitation: labeler and model may have seen different
 context, on a specific and identifiable subset.** The original labeling

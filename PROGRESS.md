@@ -11,7 +11,7 @@ This file is the memory across context resets. Trust it over recollection.
 | 2 | dbt modeling layer | Staging + intermediate + marts complete (nonstop-restricted, per the 2026-08-10 decision) — `fct_route_carrier_quarter`, `fct_route_quarter`, `dim_route` (+ snapshot), `dim_carrier` added 2026-08-10 (were missing). `dbt build`: 135 pass / 4 warn / 0 error, 139 tests. BigQuery cutover still blocked on GCP. |
 | 3 | Entry event construction | **Human gate PASSED on event validity (2026-08-10).** `fct_entry_events` final: 498 raw / 319 clean-cohort events / 17 quarters. **Primary grouping is now three-way (2026-08-13): sustained (160/16 quarters), seasonal (69/11 — below floor), transient (90/10 — below floor)** — the binary split was superseded once the seasonality diagnostic showed the "non-sustained" bucket mixed two distinct phenomena (on/off recurring service vs. permanent exit). Carrier concentration (F9+NK = 91%) and the F9-vs-NK transient-rate non-difference (z=0.92, p=0.36) both recorded correctly. |
 | 4 | Causal estimation | **Steps 1-4 run, reconciled, and reported (2026-08-13/14).** Headline: sustained entry produces a large, mostly-significant near-term fare decline (peak ~-$22 at relative period 2, fading by +8); transient shows no near-term effect and a significant positive rebound at +4/+8; seasonal is weak and noisy throughout. **The "simple, overall" ATT is not used as a headline number** — confirmed to average each cohort's entire observed post-treatment horizon unweighted, dominated by a long-horizon tail where entrant presence has decayed to a 43-70% band (Round 10 Item 1) — those cells substantially do not measure ongoing treatment. **Rambachan-Roth breakdown values, cross-validated via both the Python `honestdid` package and R's reference `HonestDiD` (via rpy2, agree to 3 sig figs): on-impact 0.40, peak 0.35, 0-8 average 0.15 — all well under M̄=1, average is the *least* robust of the three.** Joint pre-trend Wald test: rejects flatness for sustained (p=0.0108, proper full-covariance analytical test, confirmed by multiplier bootstrap at p=0.016-0.019; superseded an earlier p=0.0034 diagonal approximation, see Carry-overs) and transient (p<0.0001), borderline for seasonal (p=0.0521); 6/12 individual pre-period coefficients significant. Sun-Abraham estimator closely cross-validates the near-term C&S path; leave-one-out and 4 alternative entry/market-size thresholds all reproduce the same near-term negative path and the same overall-ATT dilution artifact. **Round 11 (2026-08-16): three candidate explanations for the pre-trend rejection tested, none resolves it.** Redesigned placebo (never-treated-only, 10 draws; truncated-window) comes back a clean null — the original Round 10 placebo is withdrawn as contaminated, but the real joint-test rejection is untouched by this and is if anything reinforced. Anticipation (A=1, A=2, via cohort-shift since the package has no native parameter) still rejects at both settings — the newly-reclassified periods are a relabeling of already-reported pre-period coefficients on a shifted base, not new evidence of incumbent behavior; the correct claim is that anticipation does not explain the rejection. Calendar-quarter regrouping of the raw group-time cells is *more* dispersed than the relative-period grouping, not less — no remediation triggered. **Net: near-term point estimate is robust across estimator/sample/threshold/carrier; the identifying assumption is not established and three independent attempts to explain the rejection away failed — the magnitude should be read as an upper bound on the causal effect, not a point estimate.** Full detail: `PROGRESS.md` Round 10-11. |
-| 5 | LLM extraction and eval | **Eval scored (2026-08-19); acceptance criterion NOT met.** All 258 filings processed via Claude Haiku 4.5 (Batch API), $1.444 of $5.00 spent. 100/100 hand labels collected (rubric at `eval/labeling_rubric.md`) and scored on 5 fields. **Field-level precision above 85% (build plan acceptance criterion) is met on only 1 of 5 fields** (`named_competitors`, 93.7%) — `capacity_posture` (67.5%), `pricing_posture` (56.2%), `seasonality_language` (65.2%), and `named_markets` (68.3%) all fall short. Per-class recall is uneven: `not_stated` recall (80-88%) well exceeds every substantive class, `holding_fares` recall specifically only 15.0%. Ablation (zero-shot vs. few-shot vs. few-shot+grounding) found few-shot **underperforms** zero-shot on every metric — verified as a real effect (traced to specific document-level flips), not a scoring bug, and reported as measured rather than iterated toward a better-looking result. Posture-to-entry-group join not yet started — stopped per instruction to report the eval first. See `PROGRESS.md` Round 13-16. |
+| 5 | LLM extraction and eval | **Concluded (2026-08-19): recommend dropping the posture-to-entry-group join.** Full pipeline built (SEC EDGAR corpus, section extraction, Haiku 4.5 extraction via Batch API, hand-labeled eval with a written rubric, held-out validation) — $2.09 of $5.00 spent. Original 100-doc eval: acceptance criterion (85% field-level precision) met on only 1 of 5 fields. Diagnosed the shortfall as partly definitional (extraction prompt never defined categories, unlike the rubric) and partly genuine model limitation (few-shot ablation made things worse, confirmed real). Ported the rubric's definitions into the prompt and validated independently on a fresh 30-document held-out set: modest accuracy gains (68%→70% capacity, 58%→70% pricing) with 95% CIs too wide to distinguish from noise, the collapsed-binary fallback (92.2% precision on the original 100) fell under 85% on held-out (83.3%), and the validation was structurally blind to `disciplined`/`holding_fares` (zero support in the 30-doc sample) — the specific classes that motivated the fix. **Recommendation: do not proceed with the join on current evidence**; a larger held-out sample would be needed to reach a confident answer, not a default next step. Decision is the user's. See `PROGRESS.md` Round 13-19. |
 | 6 | Decision layer (Streamlit) | NOT_STARTED |
 | 7 | Write-up and repo | NOT_STARTED |
 
@@ -4350,3 +4350,130 @@ Held-out labels (user's), the "zero-shot, explicit definitions" row of
 the comparison table (needs the held-out labels to score against, not
 computed this round), and any join work -- all explicitly deferred per
 instruction.
+
+## Round 19 (2026-08-19) — held-out results, comparison table, join recommendation
+
+`eval/holdout_labeled.csv` complete: 30/30, 0 flagged. Quarantined
+files (pilot/full-run/eval-scoring/ablation results) moved back now
+that labeling is done. Scored the Round 18 (definitions-in-prompt)
+predictions against the held-out set only, via a new
+`src/extract/eval_holdout_report.py` (reuses `eval_score.py`'s scoring
+functions unchanged, just pointed at the held-out labels) -- never
+against the original 100.
+
+### Structural limitation, stated before any other number: the held-out
+set cannot validate the fix on the two classes that motivated it
+
+**`capacity_posture=disciplined` and `pricing_posture=holding_fares`
+both have zero support (0 true instances) in the 30-document held-out
+sample.** `holding_fares` was the field with the single worst recall in
+the original diagnostic (15%, 3 of 20) and the specific class the
+JetBlue example (Round 17) traced the definitional gap to. This
+held-out validation is structurally blind to whether the prompt fix
+helped on exactly the failure mode that justified doing the fix. Not a
+processing error -- a real consequence of sampling only 30 documents
+from classes that were already thin (9 and 20 of 100 respectively) --
+but it means every number below should be read as "the fix's effect on
+the *other* three-quarters of the classification problem," not a full
+validation.
+
+### Field-level results, held-out (n=30)
+
+| Field | Accuracy | not_stated base rate |
+|---|---|---|
+| `capacity_posture` | 70.0% [95% CI 52.1%-83.3%] | 46.7% |
+| `pricing_posture` | 70.0% [95% CI 52.1%-83.3%] | 80.0% |
+| `seasonality_language` | 73.3% (F1 42.9%) | base rate (True) 33.3% |
+
+**`capacity_posture` confusion matrix:**
+
+| true\\pred | expanding | disciplined | reducing | not_stated |
+|---|---|---|---|---|
+| expanding (13) | 7 | 0 | 0 | 6 |
+| disciplined (0) | 0 | 0 | 0 | 0 |
+| reducing (3) | 0 | 1 | 2 | 0 |
+| not_stated (14) | 1 | 0 | 1 | 12 |
+
+**`pricing_posture` confusion matrix:**
+
+| true\\pred | defending_share | holding_fares | matching_competitors | not_stated |
+|---|---|---|---|---|
+| defending_share (4) | 1 | 2 | 0 | 1 |
+| holding_fares (0) | 0 | 0 | 0 | 0 |
+| matching_competitors (2) | 0 | 0 | 2 | 0 |
+| not_stated (24) | 2 | 4 | 0 | 18 |
+
+**Per-class recall** (`disciplined`/`holding_fares` undefined, zero
+support): `expanding` 53.8%, `reducing` 66.7%, `not_stated` (capacity)
+85.7%; `defending_share` 25.0%, `matching_competitors` 100.0% (n=2),
+`not_stated` (pricing) 75.0%.
+
+**List fields** (exact and normalized identical again, same finding as
+Round 16 -- every disagreement is a genuinely different item, not a
+formatting artifact): `named_competitors` P=100.0% R=75.6% F1=86.1%;
+`named_markets` P=71.4% R=29.2% F1=41.5%.
+
+### Comparison table
+
+| Condition | capacity acc | pricing acc | seasonality F1 |
+|---|---|---|---|
+| Zero-shot, bare enums (n=100) | 68.0% | 58.0% | 53.6% |
+| **Zero-shot, definitions (n=30)** | **70.0%** | **70.0%** | **42.9%** |
+| Few-shot examples (n=100) | 65.0% | 57.0% | 46.8% |
+| Few-shot + grounding (n=100) | 63.0% | 57.0% | 44.4% |
+
+**Stated plainly, per instruction: the definitions row is measured on a
+different, much smaller sample (n=30 vs. n=100), and its 95% confidence
+intervals (52.1%-83.3% for both posture fields) comfortably contain the
+n=100 bare-enum baseline.** The apparent 12-point pricing improvement is
+suggestive, not established -- not distinguishable from sampling noise
+at this sample size. Seasonality got *worse* on held-out (42.9% vs.
+53.6%), also within noise range but a real result to report as
+measured, not explained away.
+
+### Collapsed-category binaries, held-out (n=30)
+
+| Collapse | Base rate | Precision | Recall | F1 |
+|---|---|---|---|---|
+| capacity: `expanding` vs. rest | 43.3% | 87.5% | 53.8% | 66.7% |
+| **capacity: any stated vs. not_stated** | 53.3% | **83.3%** | 62.5% | 71.4% |
+| pricing: any stated vs. not_stated | 20.0% | 45.5% | 83.3% | 58.8% |
+| pricing: competitive response vs. rest | 20.0% | 60.0% | 50.0% | 54.5% |
+
+**The one collapse that cleared 85% on the original 100 (capacity:
+any-stated, 92.2%) does not clear it on held-out data (83.3%, 95% CI
+55.2%-95.3%, TP=10 FP=2 of 12 predicted-positive).** The two CIs
+overlap substantially (original: 81.5%-96.9%), so the drop isn't proven
+to be a real difference either -- but the fallback plan's own
+validation, on genuinely independent data, landed under the bar it was
+chosen for clearing.
+
+### Recommendation: do not proceed with the join on current evidence
+
+Neither directional posture nor the collapsed binary holds up cleanly
+under held-out validation:
+
+- **Directional posture**: 70%/70% accuracy with 95% CIs spanning
+  52-83% is not a number to hang a substantive causal-adjacent claim
+  on, and this validation is structurally blind to the two classes
+  (`disciplined`, `holding_fares`) that most needed checking.
+- **The binary fallback**: the collapse that cleared 85% on the
+  documents that motivated the whole exercise does not clear it on
+  independent data (83.3%).
+- **Neither result is precise enough to be conclusive in either
+  direction** -- n=30 produces genuinely wide intervals, and "we can't
+  tell" is itself part of the honest answer here, not a reason to
+  default to proceeding.
+
+**Given the combination -- no clear win on the fix, the safety-net
+binary itself not holding up independently, and zero visibility into
+the specific failure mode that justified doing this work -- the
+recommendation is to drop the posture-to-entry-group join, or at
+minimum not proceed on the evidence in hand.** If the join is wanted
+badly enough to be worth more spend, the defensible next step is a
+larger held-out sample (the full remaining ~128 documents, not another
+30) specifically to get enough `disciplined`/`holding_fares` support to
+answer the question this round's sample size could not. That is a
+further-investment decision, not a default -- reported as a
+recommendation for the user to weigh, per instruction, not acted on
+here.

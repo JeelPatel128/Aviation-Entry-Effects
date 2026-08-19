@@ -26,8 +26,8 @@ CAPACITY_CLASSES = ["expanding", "disciplined", "reducing", "not_stated"]
 PRICING_CLASSES = ["defending_share", "holding_fares", "matching_competitors", "not_stated"]
 
 
-def load_ground_truth() -> dict[str, dict]:
-    with open(LABELED_PATH) as f:
+def load_ground_truth(path: Path = LABELED_PATH) -> dict[str, dict]:
+    with open(path) as f:
         rows = list(csv.DictReader(f))
     gt = {}
     for r in rows:
