@@ -1,0 +1,29 @@
+{
+  "eval_set": "held-out (n=30, genuinely independent, zero-shot with definitions)",
+  "capacity_posture": {
+    "accuracy": 0.7,
+    "not_stated_base_rate": 0.4666666666666667,
+    "macro_f1": 0.5208333333333334,
+    "beats_base_rate": true
+  },
+  "pricing_posture": {
+    "accuracy": 0.7,
+    "not_stated_base_rate": 0.8,
+    "macro_f1": 0.5307308970099668,
+    "beats_base_rate": false
+  },
+  "seasonality_language": {
+    "f1": 0.4285714285714285,
+    "precision": 0.75,
+    "recall": 0.3
+  },
+  "verbatim_span_grounding": {
+    "n_documents_processed": 258,
+    "verbatim_span_strict_failures": 8,
+    "verbatim_span_failure_rate": 0.031,
+    "unsupported_assertion_count": 0,
+    "unsupported_assertion_rate": 0.0,
+    "note": "All 8 strict-verbatim-span failures are close paraphrases (92-100% token overlap with source), not unsupported assertions. See PROGRESS.md Round 20."
+  },
+  "decision": "posture-to-entry-group join dropped -- pricing_posture accuracy (70.0%) is below its not_stated base rate (80.0%); capacity_posture (70.0%) beats its base rate (46.7%) but not by a margin supporting a substantive claim (95% CI 52.1-83.3%)."
+}

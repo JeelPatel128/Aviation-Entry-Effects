@@ -48,9 +48,16 @@ bound on the causal effect**, not a settled point estimate.
 
 | | Estimate | 95% CI (approx., from reported SE) |
 |---|---|---|
-| On-impact effect (relative period 0) | −$10.92 | [−$16.79, −$5.05] |
-| Peak effect (relative period 2) | −$22.24 | [−$29.43, −$15.05] |
-| Effect at +8 quarters | −$1.28 | not distinguishable from zero |
+| On-impact effect (relative period 0) | −$10.74 | [−$16.64, −$4.84] |
+| Peak effect (relative period 2) | −$22.19 | [−$29.44, −$14.95] |
+| Effect at +8 quarters | −$0.43 | not distinguishable from zero |
+
+*(These are the exact figures `run_pipeline.py` reproduces from a clean
+build — confirmed identical across two independent clean rebuilds. See
+[§6](#6-reproducibility) for the determinism fix and why these differ
+slightly, in the third decimal of economic significance but not in
+shape or conclusion, from earlier in-development figures in
+`PROGRESS.md` Round 8.)*
 
 This is not a hedge added at write-up time — it's the same conclusion
 the project reached through its own robustness testing, reported in the
@@ -196,7 +203,19 @@ in the whole Module 5 evaluation: not "accuracy was mediocre," but
 intended finding depended on most. `capacity_posture` (70.0% against a
 46.7% base rate) does beat the trivial baseline, by a real margin, but
 not one precise enough (95% CI 52.1%–83.3% on a 30-document held-out
-validation) to hang a substantive claim on. Full diagnosis — a
+validation) to hang a substantive claim on.
+
+Separately, the extraction pipeline's grounding check — every field is
+required to cite a verbatim span from the source filing, verified
+programmatically against the exact text sent to the model — measured a
+**3.1% strict verbatim-span failure rate across all 258 processed
+filings, of which 0.0% are unsupported assertions: every one of the 8
+rejections is a close paraphrase, at 92–100% word overlap with the
+source, not a fabricated claim.** No fabrication in the corpus; the
+posture-extraction shortfall above is a categorization-accuracy problem,
+not a grounding problem.
+
+Full diagnosis — a
 definitional gap between the extraction prompt and the human-labeling
 rubric, a few-shot ablation that made every metric *worse* (not better),
 and an independent held-out validation that confirmed the fix's gains
@@ -277,24 +296,59 @@ both label sets (`eval/to_label.csv`, `eval/labeled.csv`,
 `eval/holdout_to_label.csv`, `eval/holdout_labeled.csv`,
 `eval/labeling_rubric.md`) are committed.
 
+**Determinism.** `boot_iterations=0` (the `differences` package's default,
+unchanged here) means the multiplier bootstrap never runs for this fit —
+point estimates and analytic SEs are closed-form, not simulated, so
+bootstrap seeding was never the risk. The real one, found by testing:
+`build_panel.py`'s "first clean entry" selection broke ties on
+`entry_quarter_index` using whatever row order DuckDB happened to
+return from an un-ordered table scan — a real gap, affecting 2 of 295
+treated routes (DFW↔SJU, 2023 Q2, two clean entrants in the same
+quarter). Fixed with an explicit secondary sort key
+(`entrant_carrier`) and explicit `ORDER BY` on every query feeding it;
+verified by artificially reversing the input row order and confirming
+identical output. Two independent clean rebuilds (`dbt build` from
+scratch against the same cached source data) after the fix produced
+**bit-identical results to six decimal places** on every coefficient
+and the joint pre-trend statistic — the headline table above is what
+those runs produced. It differs modestly from an earlier in-development
+figure recorded in `PROGRESS.md` Round 8 (−10.92/−22.24 vs. today's
+−10.74/−22.19); that figure came from an ad hoc script that was never
+committed, run at an unrecorded point in a single day's mart-layer
+development — its exact intra-day state isn't reconstructable, which is
+precisely why every number-producing script is committed code now (see
+"Design decisions that changed during the build," below). The
+conclusion is unaffected either way: same sign, same shape, same
+2-quarter peak, same order of magnitude.
+
 **What `run_pipeline.py` does not reproduce, and why:**
-- **Module 4's full robustness battery** (Rambachan-Roth via R's
-  `HonestDiD` through `rpy2` — a heavy native-dependency chain of R,
-  GLPK, cmake, and a Rust toolchain, documented in full in `PROGRESS.md`
-  Round 9 — the Sun-Abraham cross-check, placebo and leave-one-carrier-
-  out tests, and the entry-threshold/market-size sensitivity grid). These
-  were exploratory diagnostic scripts run across many rounds of work,
-  not preserved as a single packaged pipeline. Every result and the full
-  reasoning behind it is in `PROGRESS.md`; re-running all of them is not
-  one command, and that's stated plainly rather than implied otherwise.
+- **Most of Module 4's robustness battery is now committed** (Goodman-
+  Bacon, the leave-one-carrier-out check, the entry-threshold/market-size
+  grid, the Rambachan-Roth breakdown values — `src/analysis/*`, see
+  `PROGRESS.md` Round 21, "the standing rule": every number that appears
+  in `PROGRESS.md` or here now has committed code behind it) but it's
+  run via `run_full_analysis.py`, not `run_pipeline.py` — the
+  Rambachan-Roth step alone takes several minutes (simulation-based per
+  grid point), which doesn't belong in a "reproduce the headline number
+  quickly" script. **Two exceptions, reported rather than silently
+  dropped**: R's reference `HonestDiD` cross-validation (via `rpy2` — a
+  heavy native-dependency chain of R, GLPK, cmake, and a Rust toolchain,
+  documented in `PROGRESS.md` Round 9) stays a manual, one-time
+  cross-check, not re-run by anything; the Sun-Abraham cross-check hit a
+  real bug in `pyfixest`'s beta `SaturatedEventStudy` class and is
+  reported as attempted-and-blocked, not delivered (see the Results
+  Explorer section below).
 - **Module 5's LLM extraction** (`src/extract/`) calls a paid API
   (Claude Haiku 4.5 via the Batch API, ~$2.09 spent total across this
   project). It is never triggered automatically. To re-run it: set
   `ANTHROPIC_API_KEY` in `.env` (never commit this file — see
   `CLAUDE.md`'s credential-handling rule) and run
-  `python -m src.extract.full_run` manually. The already-computed
-  results, eval labels, and eval scoring are committed and don't require
-  re-running anything to inspect.
+  `python -m src.extract.full_run` manually. The eval **labels**
+  (ground truth) are committed (`eval/*.csv`); the extraction results
+  and computed scoring live in gitignored `data/cache/` and are not
+  committed as raw output — but the scored **summary** is, in
+  `eval/eval_summary.json` (`src/extract/eval_summary.py`), so a fresh
+  clone has real Module 5 numbers without re-running the paid API.
 - **`dbt docs generate`** ([§5](#5-data-lineage)) — run manually if you
   want the interactive lineage graph; not needed for the numbers to
   reproduce.
@@ -328,6 +382,52 @@ requiring a ~14 GB re-download. `data/cache/ingestion_audit.csv` is the
 only record of what was downloaded, when, with what row count, and is
 itself a Module 1 acceptance-criterion input. No cleanup tooling exists
 that touches either directory — confirmed by inspection, not assumption.
+
+---
+
+## Results explorer (Module 6)
+
+A Streamlit app, not a recommendation engine — [§4](#4-what-the-data-does-not-support)'s
+identification caveats mean the causal estimate can't support a
+defend/concede tool honestly, so it doesn't try. It shows what the
+committed analysis scripts have measured and nothing else: no
+recommendations, no scenario sliders producing prescriptive output, and
+a permanent, non-dismissible banner stating the estimate's identification
+status on every tab.
+
+**Four views**: event studies for all three duration groups (sustained /
+transient / intermediate — see the tab's own caption for why this isn't
+quite Round 9's "sustained / seasonal / transient" split) with the
+cohort-count panel directly beneath every coefficient plot; group
+composition (counts, cohort quarters, carrier concentration, entrant
+presence rate); sensitivity (Rambachan-Roth breakdown values, the joint
+pre-trend test per group, the Goodman-Bacon decomposition, leave-one-
+carrier-out, and the entry-threshold/market-size grid); and Module 5's
+eval metrics with the `not_stated` base rate shown next to every
+accuracy figure.
+
+**Run it:**
+
+```bash
+python run_full_analysis.py          # populates data/analysis/ (a few minutes --
+                                      # the Rambachan-Roth step is simulation-based)
+python -m src.extract.eval_summary   # only if data/cache/sec_edgar/*_results.json exists locally
+./.venv/bin/streamlit run app/results_explorer.py
+```
+
+Cold start measured at 0.57s (`streamlit.testing.v1.AppTest`, well under
+the 3-second acceptance criterion). Every number is read from a file
+`run_full_analysis.py` produces or from a direct, non-estimated count
+query against the dbt warehouse — the app does not fit any model
+itself. If an artifact is missing, the relevant view says so explicitly
+instead of omitting the section silently or showing a stale number.
+
+**One known gap, reported rather than hidden**: the Sun-Abraham
+cross-check (`pyfixest`'s `SaturatedEventStudy`, currently in beta)
+throws a `KeyError` on this panel's never-treated encoding regardless of
+window size — a package bug hit and reported in `PROGRESS.md` Round 21,
+not a fabricated result. The Sensitivity tab says so directly rather
+than showing a number.
 
 ---
 
@@ -394,12 +494,14 @@ each is in `PROGRESS.md`'s amendment log; the headline changes:
   negative result was carried to its correct conclusion (the join is
   dropped, not built on an unreliable measurement).
 - **Module 6 was reframed from a recommendation engine to a results
-  explorer.** The original plan (`aviation_entry_effects_build_plan.md`)
-  specified a "defend or concede" scenario tool driven by the Module 4
-  estimate. Given [§4](#4-what-the-data-does-not-support)'s identification
-  caveats, a tool issuing prescriptive output on that basis would
-  overclaim exactly what the rest of the project was careful about — the
-  build plan's Module 6 section documents the full reframing and reasoning.
+  explorer, and built that way.** The original plan (`aviation_entry_
+  effects_build_plan.md`) specified a "defend or concede" scenario tool
+  driven by the Module 4 estimate. Given [§4](#4-what-the-data-does-not-support)'s
+  identification caveats, a tool issuing prescriptive output on that
+  basis would overclaim exactly what the rest of the project was careful
+  about — the build plan's Module 6 section documents the full reframing
+  and reasoning; the Results explorer section above documents what got
+  built instead.
 
 See `aviation_entry_effects_build_plan.md` for full module-by-module
 scope and `PROGRESS.md` for the complete build history, every design

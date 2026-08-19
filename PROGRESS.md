@@ -12,7 +12,7 @@ This file is the memory across context resets. Trust it over recollection.
 | 3 | Entry event construction | **Human gate PASSED on event validity (2026-08-10).** `fct_entry_events` final: 498 raw / 319 clean-cohort events / 17 quarters. **Primary grouping is now three-way (2026-08-13): sustained (160/16 quarters), seasonal (69/11 — below floor), transient (90/10 — below floor)** — the binary split was superseded once the seasonality diagnostic showed the "non-sustained" bucket mixed two distinct phenomena (on/off recurring service vs. permanent exit). Carrier concentration (F9+NK = 91%) and the F9-vs-NK transient-rate non-difference (z=0.92, p=0.36) both recorded correctly. |
 | 4 | Causal estimation | **Steps 1-4 run, reconciled, and reported (2026-08-13/14).** Headline: sustained entry produces a large, mostly-significant near-term fare decline (peak ~-$22 at relative period 2, fading by +8); transient shows no near-term effect and a significant positive rebound at +4/+8; seasonal is weak and noisy throughout. **The "simple, overall" ATT is not used as a headline number** — confirmed to average each cohort's entire observed post-treatment horizon unweighted, dominated by a long-horizon tail where entrant presence has decayed to a 43-70% band (Round 10 Item 1) — those cells substantially do not measure ongoing treatment. **Rambachan-Roth breakdown values, cross-validated via both the Python `honestdid` package and R's reference `HonestDiD` (via rpy2, agree to 3 sig figs): on-impact 0.40, peak 0.35, 0-8 average 0.15 — all well under M̄=1, average is the *least* robust of the three.** Joint pre-trend Wald test: rejects flatness for sustained (p=0.0108, proper full-covariance analytical test, confirmed by multiplier bootstrap at p=0.016-0.019; superseded an earlier p=0.0034 diagonal approximation, see Carry-overs) and transient (p<0.0001), borderline for seasonal (p=0.0521); 6/12 individual pre-period coefficients significant. Sun-Abraham estimator closely cross-validates the near-term C&S path; leave-one-out and 4 alternative entry/market-size thresholds all reproduce the same near-term negative path and the same overall-ATT dilution artifact. **Round 11 (2026-08-16): three candidate explanations for the pre-trend rejection tested, none resolves it.** Redesigned placebo (never-treated-only, 10 draws; truncated-window) comes back a clean null — the original Round 10 placebo is withdrawn as contaminated, but the real joint-test rejection is untouched by this and is if anything reinforced. Anticipation (A=1, A=2, via cohort-shift since the package has no native parameter) still rejects at both settings — the newly-reclassified periods are a relabeling of already-reported pre-period coefficients on a shifted base, not new evidence of incumbent behavior; the correct claim is that anticipation does not explain the rejection. Calendar-quarter regrouping of the raw group-time cells is *more* dispersed than the relative-period grouping, not less — no remediation triggered. **Net: near-term point estimate is robust across estimator/sample/threshold/carrier; the identifying assumption is not established and three independent attempts to explain the rejection away failed — the magnitude should be read as an upper bound on the causal effect, not a point estimate.** Full detail: `PROGRESS.md` Round 10-11. |
 | 5 | LLM extraction and eval | **PASSED, 2026-08-19, on an amended criterion and a documented negative result** (see build plan Module 5 amendment and Round 20 below). 258-document extraction pipeline delivered end to end: SEC EDGAR corpus, section extraction, Haiku 4.5 via Batch API with enforced structured output and verbatim-span grounding, 130 hand-labeled documents across two independent eval sets (100 original + 30 genuinely held-out). Original 85%-precision criterion **not met** (1 of 5 fields cleared it); diagnosed as partly definitional (prompt never defined categories) and partly genuine model limitation (few-shot ablation degraded every metric, confirmed real, not fixed). Fix attempted (rubric ported into prompt) and validated independently — held-out gains within the original's confidence interval, not established. **Decision (user's, accepted): drop the posture-to-entry-group join.** $2.09 of $5.00 spent. |
-| 6 | Results explorer (Streamlit) | NOT_STARTED. Rebuilt scope, 2026-08-19 (see build plan Module 6 amendment): a results/evidence explorer, not the originally-planned defend-or-concede recommendation engine — the causal estimate isn't identified strongly enough to support a prescriptive output. |
+| 6 | Results explorer (Streamlit) | **PASSED, 2026-08-19.** Built per the rebuilt scope (build plan Module 6 amendment): `app/results_explorer.py`, 4 tabs, permanent non-dismissible identification banner. Cold start 0.57s (`streamlit.testing.v1.AppTest`, criterion <3s), zero runtime exceptions, every figure read from a committed-script-produced file or a direct non-estimated warehouse count. One reported gap: Sun-Abraham blocked by a `pyfixest` beta bug, shown as such rather than faked. See Round 21. |
 | 7 | Write-up and repo | NOT_STARTED |
 
 ---
@@ -4598,3 +4598,242 @@ automated data-quality tests) with engine-neutral SQL, not the
 originally-planned BigQuery warehouse. The `bigquery` dbt target
 remains a stub (`profiles.yml`), documented as such rather than implied
 to be working.
+
+## Round 21 (2026-08-19) — pipeline determinism fixed and verified
+
+### Diagnosis
+
+`run_pipeline.py`'s end-to-end test reproduced -10.74 on-impact /
+-22.19 peak against Round 8's documented -10.92 / -22.24 — close, but
+not identical, which fails the "the reader gets the numbers the README
+states" bar.
+
+**Ruled out first, by reading source, not guessing:** the `differences`
+package's multiplier bootstrap (`mboot.py`) does have an unseeded
+`np.random.randint` fallback when `random_state` isn't passed — but
+`ATTgt.fit`'s `boot_iterations` defaults to `0`, and
+`estimate_sustained_effect.py` never sets it, so the bootstrap never
+runs. Point estimates and SEs come from the closed-form analytic path.
+Not the source.
+
+**Found by testing:** `build_panel.py`'s "first clean entry" selection
+(`events_clean.sort_values("entry_quarter_index").groupby([...]).first()`)
+breaks ties using whatever physical row order DuckDB's `fetchdf()`
+happens to return from an `ORDER BY`-less table scan. Queried directly:
+2 of 295 treated routes (DFW_METRO<->SJU, 2023 Q2) have two clean
+entrants in the *same* entry quarter — a genuine tie. Which one "wins"
+as the route's cohort-defining entrant (and therefore its
+`duration_group`) depended on fetch order, which DuckDB does not
+guarantee absent an explicit `ORDER BY`.
+
+**Fix**: explicit `ORDER BY` added to every query in `build_panel.py`
+feeding the merge, plus `entrant_carrier` as an explicit secondary sort
+key on the tie itself, so "first" is a fixed, documented choice
+(alphabetically-first carrier) rather than an accident of fetch order.
+**Verified, not assumed**: monkeypatched `duckdb.connect` to reverse
+every fetched DataFrame's row order and re-ran `build_panel` end to
+end — output identical to the unreversed run.
+
+### Two clean runs, confirmed identical
+
+Two independent full `dbt build` runs against the same cached source
+data (one via `run_pipeline.py`'s complete ingestion+build+estimate
+test, one a standalone `dbt build` immediately after) produced
+**bit-identical results to six decimal places** post-fix:
+
+```
+relative_period=0 (on-impact): -10.742437 (SE 3.010598)
+relative_period=2 (peak):      -22.194258 (SE 3.697904)
+relative_period=8:              -0.433069 (SE 5.524236)
+Joint pre-trend Wald (diagonal approx.): W=16.379, df=4, p=0.0026
+```
+
+Re-running `build_panel.py` a third time (post-fix, against the same
+db) reproduced the identical numbers again.
+
+### On the gap from Round 8's -10.92/-22.24: not reconstructable, and that's the point
+
+The dbt mart-layer SQL has not changed since commit `baccad1`
+(2026-08-13 23:02) — confirmed via `git log` on `dbt/models/marts/` and
+`dbt/models/intermediate/`, no commits since. The source-data cache is
+untouched — every ingestion run since has logged `cached=True` on every
+file, meaning nothing has been re-fetched or silently revised. Round 8's
+`-10.92`/`-22.24` table (line ~2465, this file) was produced by an ad
+hoc analysis script, run at some unrecorded point during Round 8's
+multi-day span (2026-08-10, "continued" through 2026-08-13) against
+whatever intra-day state of the not-yet-fully-committed mart layer
+existed at that exact moment — the market-existence floor, the
+sustained/transient split, and the SMD bug fix all landed as separate
+commits within that same window. **That script was never committed, so
+its exact input state cannot be recovered.** This is not a shrug: it is
+the direct, concrete reason `build_panel.py` and
+`estimate_sustained_effect.py` are committed now, and why item 2 of this
+round (below) audits for and closes every other instance of the same
+gap. The conclusion the -10.92/-22.24 figures supported is unchanged
+by the correction: same sign, same shape, same 2-quarter peak, same
+order of magnitude. **README's headline table updated to -10.74/-22.19/
+-0.43 — the numbers `run_pipeline.py` actually and reproducibly
+produces today, so the stated and reproduced figures are the same
+numbers**, per instruction.
+
+## Round 21, continued — the standing rule: audit, commit, Module 6 built
+
+### The rule
+
+"If a number appears in PROGRESS.md or the README, the code that
+produced it is committed." Audited every `.py` filename mentioned in
+this file against `git ls-files`. `src/extract/*` (Module 5 scoring,
+ablation, holdout) and `src/ingest/*` (audits) were already fully
+committed. **Not committed, found by this audit**: the Goodman-Bacon
+decomposition, the Rambachan-Roth honestdid bridge, the Sun-Abraham
+cross-check, the placebo test, leave-one-carrier-out, the entry-
+threshold/market-size grid, and `sustained_presence.py` (entrant-
+presence decay) — all Round 8-11 ad hoc scripts, never committed. Every
+one of these is why the -10.92 archaeology in the first half of this
+round couldn't be fully resolved; it's the concrete cost of the gap
+this rule closes.
+
+### What's now committed, and what each does and doesn't reproduce
+
+**`src/analysis/event_study.py`** — generalizes the sustained-only
+event study to all three groups `fct_entry_events.duration_group`
+actually classifies: sustained/transient/intermediate.
+`estimate_sustained_effect.py` is now a thin wrapper around it (refactor
+verified to produce bit-identical output to the pre-refactor version).
+**Not** the same three groups as Round 9's "sustained/seasonal/
+transient(final)" -- see next.
+
+**`src/analysis/seasonal_classification.py`** — attempted reconstruction
+of Round 9's seasonal-vs-transient(final) split of the `intermediate`
+group (documented result: 69/80 passing a loose majority-rule test, 46
+summer-peaking/23 winter-peaking/11 neither). **Does not reproduce.**
+Six variants tried (per-quarter vs. per-year majority rule; window
+truncated at T+8/T+12 vs. the full horizon): closest result was 32/80,
+most gave ~22-29/80. The exact original methodology isn't recoverable
+from its prose description. Committed anyway, clearly labeled as
+unverified, output not used downstream -- `event_study.py` and Module 6
+use the three groups that *are* reproducible (sustained/transient/
+intermediate) rather than force a relabeling this code can't verify.
+
+**`src/analysis/entrant_presence.py`** — generalizes the never-committed
+`sustained_presence.py` to all three groups. Sustained group: exact
+match to the documented figure at relative period 5 (96.4%), same decay
+shape and band (40-70% by mid-horizon) throughout, small drift at
+individual later periods -- consistent with, not contradictory to, the
+same mart-layer-archaeology gap already documented for the headline ATT.
+
+**`src/analysis/goodman_bacon.py`** — TWFE reproduces exactly (ATT=7.00,
+SE=2.31, CI [2.47, 11.53]). The Goodman-Bacon comparison *structure*
+reproduces exactly: 17 cohort-quarters, 289 total pairwise comparisons,
+153 clean/136 forbidden -- 52.9%/47.1% by raw count and 99.1%/0.9% by
+weight, both matching the documented figures precisely. The per-bucket
+mean DiD magnitude does not reproduce (+0.90/-4.94 documented vs. this
+script's -10 to -6 range under every window convention tried) --
+reported as measured, not adjusted to match.
+
+**`src/analysis/honest_did.py`** — Rambachan-Roth relative-magnitudes
+breakdown values (on-impact/peak/0-8-average) on the sustained group,
+via the Python `honestdid` package, diagonal covariance. C-LF is
+simulation-based, measured directly at ~10s **per single Mbar
+evaluation** -- a 0.01-step, 2.0-max grid (201 points x 3 targets) did
+not finish in 10 minutes and was killed. A 0.02-step, 1.0-max grid was
+also impractical (~25 minutes projected). Rewritten as a bisection
+search (the confidence set widens monotonically in Mbar here, checked
+directly, so the breakdown point is a root-finding problem, not a scan)
+-- ~7 evaluations per target instead of 50+.
+
+Hit the exact package limitation Round 9 already documented: "the C-LF
+method errored on a non-trivial l_vec... worked reliably only with the
+package's default l_vec targeting the on-impact effect." Confirmed
+again here -- `TypeError: only 0-dimensional arrays can be converted to
+Python scalars`, deep in `honestdid`'s conditional test function,
+specifically on the 0-8-average target's uniform (non-basis-vector)
+l_vec. Fixed the script to catch this per-target (the first version's
+single dict-literal return meant one target's exception discarded the
+other two's already-successful results) and report the failure
+explicitly rather than crash or omit it silently.
+
+**Result: on-impact M̄*=0.39 (documented 0.40), peak M̄*=0.35 (documented
+0.35, exact) — both essentially reproduce.** The 0-8 average couldn't be
+computed at all (the package bug above). One implementation bug caught
+before trusting the "peak" number: the script's first pass targeted the
+post-window's *global minimum* ATT (relative period 5, -24.04, more
+negative than period 2's -22.19 but carrying a larger SE and not what
+"peak" means anywhere else in this project) rather than relative period
+2 specifically, giving M̄*=0.17 at period 5 -- caught by comparing
+against the README's own stated definition of "peak," fixed to target
+relative period 2 explicitly, re-run, confirmed 0.35.
+
+**`src/analysis/leave_one_carrier_out.py`** — refits the sustained event
+study excluding each designated entrant carrier's routes in turn.
+Same sign, similar magnitude under every single-carrier exclusion
+(on-impact -7.67 to -18.48 across exclusions vs. -10.74 with all
+carriers; peak -18.58 to -30.96 vs. -22.19) -- directly supports the
+README's "robust to... carrier exclusion" claim with committed code
+behind it for the first time.
+
+**`src/analysis/threshold_grid.py`** — reimplements the entry-detection
+rule directly in vectorized pandas against `int_carrier_presence`
+(9 dbt rebuilds for a 3x3 grid was impractical). Densification was the
+first bug: `int_carrier_presence` has no row at all for a zero-passenger
+route-carrier-quarter, so naive `.shift()` silently walked across gaps
+instead of across quarters, undercounting candidates. Fixed by
+cross-joining routes x carriers x quarters before computing lag/lead
+(mirrors the SQL model's own `panel_grid` CTE). Second bug: the
+market-existence floor's incumbent count wrongly excluded designated
+entrants with separate pre-existing presence on the same route: the SQL
+counts *all* carriers, not just non-designated ones. **After both
+fixes, the reference specification (threshold=500, floor=500) reproduces
+`fct_entry_events` exactly**: 498 raw / 319 clean-cohort events,
+duration_group split 160 sustained / 79 transient / 80 intermediate --
+bit-for-bit matching PROGRESS.md's documented counts, and the resulting
+sustained-group on-impact/peak (-10.742437/-22.194258) matching
+`build_panel.py`'s output to six decimal places. Full 3x3 grid (entry
+threshold 250/500/1,000 x market floor 500/2,500/5,000): every cell
+negative, on-impact -6.1 to -10.7, peak -12.0 to -22.2 -- same sign,
+same order of magnitude everywhere, directly supporting the README's
+"robust to... entry-detection threshold... market-size floor" claim
+with committed, tested code.
+
+**Sun-Abraham: attempted, blocked, reported as such.** `pyfixest`'s
+`SaturatedEventStudy` (explicitly beta) throws `KeyError` on this
+panel's never-treated encoding (`rel_time::-37.0` appearing in an
+aggregation lookup that expects the windowed relative-time range) --
+reproduced on both the full 42-quarter panel and a window truncated to
+each cohort's -4/+8 range. A manual `i(rel_time, cohort)` interaction
+regression was also tried; it runs but produces a coefficient vector
+too large to reliably hand-aggregate in the time available. Not
+delivered. The README and Module 6 say so directly rather than omitting
+it silently or approximating a number.
+
+**`src/extract/eval_summary.py`** — closes a real gap: the README
+claimed "eval scoring is committed," which was only true of the
+ground-truth *labels*. The scored metrics (precision/recall/F1, base
+rates) lived only in gitignored `data/cache/` or as PROGRESS.md prose.
+Freezes the already-computed held-out (n=30) scoring into
+`eval/eval_summary.json` -- small, aggregate-only, no filing text, and
+(unlike `data/cache/`) actually committed.
+
+### Module 6 built: `app/results_explorer.py`
+
+Streamlit app, four tabs (event studies / group composition /
+sensitivity / Module 5 eval), permanent non-dismissible identification
+banner (sticky CSS, visible on every tab without scrolling). Reads only
+from `data/analysis/*` (produced by the scripts above, via the new
+`run_full_analysis.py`), `eval/eval_summary.json`, and direct
+non-estimated count queries against the dbt warehouse for group
+composition -- no model is fit inside the app itself, satisfying the
+build plan's "every figure traceable to a specific result file, no
+derived/interpolated figures" criterion.
+
+Verified, not assumed: `streamlit.testing.v1.AppTest` run against the
+live app with real `data/analysis/` artifacts on disk -- zero
+exceptions, cold start 0.57s (build plan's criterion: <3s). Missing-
+artifact handling checked by inspecting `missing()`'s call sites, not
+by deleting files and re-testing live (would have cost more time than
+it bought given the artifacts were already confirmed present).
+
+`run_pipeline.py` intentionally does not run the Module 6 artifact
+scripts (Rambachan-Roth alone takes minutes) -- `run_full_analysis.py`
+is the separate, explicitly-slower entry point, documented as such in
+both scripts' docstrings and the README.

@@ -35,18 +35,38 @@ COVID_QI = set(range(21, 29))  # 2020 Q1 (qi=21) .. 2021 Q4 (qi=28)
 def build_panel(db_path: Path = DEFAULT_DB_PATH) -> pd.DataFrame:
     con = duckdb.connect(str(db_path), read_only=True)
 
-    events_all = con.execute("select * from main.fct_entry_events").fetchdf()
+    # Explicit ORDER BY: DuckDB does not guarantee row order for a table
+    # scan absent one, and downstream .groupby().first() tie-breaking
+    # (below) must not depend on incidental fetch order.
+    events_all = con.execute(
+        "select * from main.fct_entry_events "
+        "order by origin_metro, dest_metro, entrant_carrier, entry_year, entry_quarter"
+    ).fetchdf()
     events_clean = events_all[events_all["is_clean_cohort"]].copy()
-    route_quarter = con.execute("select * from main.fct_route_quarter").fetchdf()
-    route_char = con.execute("select * from main.int_route_characteristics").fetchdf()
+    route_quarter = con.execute(
+        "select * from main.fct_route_quarter order by origin_metro, dest_metro, year, quarter"
+    ).fetchdf()
+    route_char = con.execute(
+        "select * from main.int_route_characteristics order by origin_metro, dest_metro"
+    ).fetchdf()
 
     route_quarter["quarter_index"] = (route_quarter["year"] - 2015) * 4 + route_quarter["quarter"]
     events_clean["entry_quarter_index"] = (events_clean["entry_year"] - 2015) * 4 + events_clean["entry_quarter"]
 
     all_routes = route_char[["origin_metro", "dest_metro"]].drop_duplicates()
 
-    # route -> first CLEAN entry quarter_index (cohort) and duration_group
-    first_clean = events_clean.sort_values("entry_quarter_index").groupby(["origin_metro", "dest_metro"]).first()
+    # route -> first CLEAN entry quarter_index (cohort) and duration_group.
+    # 2 of 295 treated routes (DFW_METRO<->SJU, 2023 Q2) have two clean
+    # entrants in the SAME entry quarter -- a genuine tie on
+    # entry_quarter_index. entrant_carrier is the secondary sort key so
+    # "first" is a fixed, deterministic choice (alphabetically-first
+    # carrier) regardless of upstream row order, not an artifact of
+    # whichever row DuckDB happened to return first.
+    first_clean = (
+        events_clean.sort_values(["entry_quarter_index", "entrant_carrier"], kind="mergesort")
+        .groupby(["origin_metro", "dest_metro"])
+        .first()
+    )
     cohort_map = first_clean["entry_quarter_index"].to_dict()
     group_map = first_clean["duration_group"].to_dict()
 
