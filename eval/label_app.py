@@ -26,17 +26,32 @@ had access to information the model never saw. The link is gone so the
 held-out labels are blind-to-full-context by construction, not just by
 instruction.
 
-Run: streamlit run eval/label_app.py
+Also Round 18: added an EVAL_DATASET environment variable so this same
+app can label the held-out set without touching the original files.
+Defaults to "original" (eval/to_label.csv + eval/labeled.csv, exactly
+the prior behavior) so nothing about the already-completed original
+labeling changes silently.
+
+Run: streamlit run eval/label_app.py                        (original set)
+Run: EVAL_DATASET=holdout streamlit run eval/label_app.py    (held-out set)
 """
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pandas as pd
 import streamlit as st
 
-TO_LABEL_PATH = Path(__file__).parent / "to_label.csv"
-LABELED_PATH = Path(__file__).parent / "labeled.csv"
+_DATASET = os.environ.get("EVAL_DATASET", "original")
+if _DATASET == "holdout":
+    TO_LABEL_PATH = Path(__file__).parent / "holdout_to_label.csv"
+    LABELED_PATH = Path(__file__).parent / "holdout_labeled.csv"
+elif _DATASET == "original":
+    TO_LABEL_PATH = Path(__file__).parent / "to_label.csv"
+    LABELED_PATH = Path(__file__).parent / "labeled.csv"
+else:
+    raise ValueError(f"EVAL_DATASET must be 'original' or 'holdout', got {_DATASET!r}")
 
 CAPACITY_OPTIONS = ["expanding", "disciplined", "reducing", "not_stated"]
 PRICING_OPTIONS = ["defending_share", "holding_fares", "matching_competitors", "not_stated"]
