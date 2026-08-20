@@ -7,12 +7,12 @@ This file is the memory across context resets. Trust it over recollection.
 
 | # | Module | Status |
 |---|---|---|
-| 1 | Data acquisition and landing | Local ingestion complete (357/358 periods; 1 genuinely not-yet-published). ±5% published-record-count criterion waived and replaced 2026-08-10 (see amendment log) — that blocker is resolved. BigQuery load still blocked on GCP — not PASSED yet. |
-| 2 | dbt modeling layer | Staging + intermediate + marts complete (nonstop-restricted, per the 2026-08-10 decision) — `fct_route_carrier_quarter`, `fct_route_quarter`, `dim_route` (+ snapshot), `dim_carrier` added 2026-08-10 (were missing). `dbt build`: 135 pass / 4 warn / 0 error, 139 tests. BigQuery cutover still blocked on GCP. |
-| 3 | Entry event construction | **Human gate PASSED on event validity (2026-08-10).** `fct_entry_events` final: 498 raw / 319 clean-cohort events / 17 quarters. **Primary grouping is now three-way (2026-08-13): sustained (160/16 quarters), seasonal (69/11 — below floor), transient (90/10 — below floor)** — the binary split was superseded once the seasonality diagnostic showed the "non-sustained" bucket mixed two distinct phenomena (on/off recurring service vs. permanent exit). Carrier concentration (F9+NK = 91%) and the F9-vs-NK transient-rate non-difference (z=0.92, p=0.36) both recorded correctly. |
-| 4 | Causal estimation | **Steps 1-4 run, reconciled, and reported (2026-08-13/14).** Headline: sustained entry produces a large, mostly-significant near-term fare decline (peak ~-$22 at relative period 2, fading by +8); transient shows no near-term effect and a significant positive rebound at +4/+8; seasonal is weak and noisy throughout. **The "simple, overall" ATT is not used as a headline number** — confirmed to average each cohort's entire observed post-treatment horizon unweighted, dominated by a long-horizon tail where entrant presence has decayed to a 43-70% band (Round 10 Item 1) — those cells substantially do not measure ongoing treatment. **Rambachan-Roth breakdown values, cross-validated via both the Python `honestdid` package and R's reference `HonestDiD` (via rpy2, agree to 3 sig figs): on-impact 0.40, peak 0.35, 0-8 average 0.15 — all well under M̄=1, average is the *least* robust of the three.** Joint pre-trend Wald test: rejects flatness for sustained (p=0.0108, proper full-covariance analytical test, confirmed by multiplier bootstrap at p=0.016-0.019; superseded an earlier p=0.0034 diagonal approximation, see Carry-overs) and transient (p<0.0001), borderline for seasonal (p=0.0521); 6/12 individual pre-period coefficients significant. Sun-Abraham estimator closely cross-validates the near-term C&S path; leave-one-out and 4 alternative entry/market-size thresholds all reproduce the same near-term negative path and the same overall-ATT dilution artifact. **Round 11 (2026-08-16): three candidate explanations for the pre-trend rejection tested, none resolves it.** Redesigned placebo (never-treated-only, 10 draws; truncated-window) comes back a clean null — the original Round 10 placebo is withdrawn as contaminated, but the real joint-test rejection is untouched by this and is if anything reinforced. Anticipation (A=1, A=2, via cohort-shift since the package has no native parameter) still rejects at both settings — the newly-reclassified periods are a relabeling of already-reported pre-period coefficients on a shifted base, not new evidence of incumbent behavior; the correct claim is that anticipation does not explain the rejection. Calendar-quarter regrouping of the raw group-time cells is *more* dispersed than the relative-period grouping, not less — no remediation triggered. **Net: near-term point estimate is robust across estimator/sample/threshold/carrier; the identifying assumption is not established and three independent attempts to explain the rejection away failed — the magnitude should be read as an upper bound on the causal effect, not a point estimate.** Full detail: `PROGRESS.md` Round 10-11. |
+| 1 | Data acquisition and landing | **PASSED** as built. Local ingestion complete (357/358 periods; 1 genuinely not-yet-published). ±5% published-record-count criterion waived and replaced 2026-08-10 (see amendment log) — that blocker is resolved. **GCP closed, 2026-08-19: will not be provisioned** (see Round 22) — the BigQuery load step was never built and is not part of what this module delivers; a local DuckDB warehouse is the shipped architecture, not a stand-in for one. |
+| 2 | dbt modeling layer | Staging + intermediate + marts complete (nonstop-restricted, per the 2026-08-10 decision) — `fct_route_carrier_quarter`, `fct_route_quarter`, `dim_route` (+ snapshot), `dim_carrier` added 2026-08-10 (were missing); `int_seasonal_classification`/`fct_entry_events_final` added 2026-08-19 (Round 22). `dbt build`: 151 pass / 4 warn / 0 error, 155 tests, 16 models. **GCP closed, 2026-08-19: will not be provisioned** — the `bigquery` target remains a documented stub, not a blocker on anything. |
+| 3 | Entry event construction | **Human gate PASSED on event validity (2026-08-10).** `fct_entry_events` final: 498 raw / 319 clean-cohort events / 17 quarters. **Primary grouping is three-way (2026-08-13): sustained (160/16 quarters), seasonal, transient** — the binary split was superseded once the seasonality diagnostic showed the "non-sustained" bucket mixed two distinct phenomena. **Seasonal/transient counts corrected 2026-08-19 (Round 22): the original 69/80 seasonal figure is WITHDRAWN** (never-committed ad hoc script, unrecoverable methodology) **and replaced with a canonical, committed dbt classification (`int_seasonal_classification.sql`, `fct_entry_events_final.sql`): seasonal 29/6 quarters (below floor), transient(final) 130/12 quarters (at floor). Sustained is unaffected (bit-identical), verified by dbt test.** Carrier concentration (F9+NK = 91%) and the F9-vs-NK transient-rate non-difference (z=0.92, p=0.36) both recorded correctly. |
+| 4 | Causal estimation | **Steps 1-4 run, reconciled, and reported (2026-08-13/14).** Headline: sustained entry produces a large, mostly-significant near-term fare decline (peak ~-$22 at relative period 2, fading by +8); transient shows no near-term effect and a significant positive rebound at +4/+8; seasonal is weak and noisy throughout. **The "simple, overall" ATT is not used as a headline number** — confirmed to average each cohort's entire observed post-treatment horizon unweighted, dominated by a long-horizon tail where entrant presence has decayed to a 43-70% band (Round 10 Item 1) — those cells substantially do not measure ongoing treatment. **Rambachan-Roth breakdown values, cross-validated via both the Python `honestdid` package and R's reference `HonestDiD` (via rpy2, agree to 3 sig figs): on-impact 0.40, peak 0.35, 0-8 average 0.15 — all well under M̄=1, average is the *least* robust of the three.** Joint pre-trend Wald test: rejects flatness for sustained (p=0.0108, proper full-covariance analytical test, confirmed by multiplier bootstrap at p=0.016-0.019; superseded an earlier p=0.0034 diagonal approximation, see Carry-overs) and transient (p<0.0001), borderline for seasonal (p=0.0521); 6/12 individual pre-period coefficients significant. Sun-Abraham estimator closely cross-validates the near-term C&S path; leave-one-out and 4 alternative entry/market-size thresholds all reproduce the same near-term negative path and the same overall-ATT dilution artifact. **Round 11 (2026-08-16): three candidate explanations for the pre-trend rejection tested, none resolves it.** Redesigned placebo (never-treated-only, 10 draws; truncated-window) comes back a clean null — the original Round 10 placebo is withdrawn as contaminated, but the real joint-test rejection is untouched by this and is if anything reinforced. Anticipation (A=1, A=2, via cohort-shift since the package has no native parameter) still rejects at both settings — the newly-reclassified periods are a relabeling of already-reported pre-period coefficients on a shifted base, not new evidence of incumbent behavior; the correct claim is that anticipation does not explain the rejection. Calendar-quarter regrouping of the raw group-time cells is *more* dispersed than the relative-period grouping, not less — no remediation triggered. **Net: near-term point estimate is robust across estimator/sample/threshold/carrier; the identifying assumption is not established and three independent attempts to explain the rejection away failed — the magnitude should be read as an upper bound on the causal effect, not a point estimate.** Full detail: `PROGRESS.md` Round 10-11. **Round 21-22 updates**: every robustness check above now has committed, tested code (`src/analysis/*`) and was re-verified, not just re-asserted — Sun-Abraham delivered via R's `fixest::sunab()` (peak -20.75 vs. C&S -22.19, `pyfixest`'s Python path hit a real package bug), Goodman-Bacon's TWFE (+7.00 exact) and comparison structure (47.1%/0.9%, exact) verified but its +0.90/-4.94 per-bucket magnitudes withdrawn (committed reproduction measures both clean and forbidden as negative, contradicting the original sign story), threshold/market-size grid and leave-one-carrier-out both committed and reproducing the same robust near-term negative path. Seasonal/transient's joint pre-trend and event-study numbers above are **superseded by the Round 22 canonical reclassification** — new numbers: seasonal p=0.0788 fails to reject (n=26, underpowered), transient p<0.0001 rejects; sustained's p=0.0108 (proper full-covariance) is unaffected and stands. |
 | 5 | LLM extraction and eval | **PASSED, 2026-08-19, on an amended criterion and a documented negative result** (see build plan Module 5 amendment and Round 20 below). 258-document extraction pipeline delivered end to end: SEC EDGAR corpus, section extraction, Haiku 4.5 via Batch API with enforced structured output and verbatim-span grounding, 130 hand-labeled documents across two independent eval sets (100 original + 30 genuinely held-out). Original 85%-precision criterion **not met** (1 of 5 fields cleared it); diagnosed as partly definitional (prompt never defined categories) and partly genuine model limitation (few-shot ablation degraded every metric, confirmed real, not fixed). Fix attempted (rubric ported into prompt) and validated independently — held-out gains within the original's confidence interval, not established. **Decision (user's, accepted): drop the posture-to-entry-group join.** $2.09 of $5.00 spent. |
-| 6 | Results explorer (Streamlit) | **PASSED, 2026-08-19.** Built per the rebuilt scope (build plan Module 6 amendment): `app/results_explorer.py`, 4 tabs, permanent non-dismissible identification banner. Cold start 0.57s (`streamlit.testing.v1.AppTest`, criterion <3s), zero runtime exceptions, every figure read from a committed-script-produced file or a direct non-estimated warehouse count. One reported gap: Sun-Abraham blocked by a `pyfixest` beta bug, shown as such rather than faked. See Round 21. |
+| 6 | Results explorer (Streamlit) | **PASSED, 2026-08-19.** Built per the rebuilt scope (build plan Module 6 amendment): `app/results_explorer.py`, 4 tabs, permanent non-dismissible identification banner. Cold start 0.89s (`streamlit.testing.v1.AppTest`, criterion <3s), zero runtime exceptions, every figure read from a committed-script-produced file or a direct non-estimated warehouse count. **Round 22: event-study/composition tabs updated to the canonical sustained/seasonal/transient grouping; Sun-Abraham now delivered via R (`sun_abraham_r.py`), no remaining reported gaps in the Sensitivity tab.** |
 | 7 | Write-up and repo | NOT_STARTED |
 
 ---
@@ -4837,3 +4837,176 @@ it bought given the artifacts were already confirmed present).
 scripts (Rambachan-Roth alone takes minutes) -- `run_full_analysis.py`
 is the separate, explicitly-slower entry point, documented as such in
 both scripts' docstrings and the README.
+
+## Round 22 (2026-08-19) — reproducibility closure: canonical seasonal split, Goodman-Bacon and Sun-Abraham resolved, GCP closed
+
+### 1. Canonical seasonal classification adopted, original figures withdrawn
+
+**Decision, stated plainly per instruction**: Round 9's original
+seasonal/transient(final) split (69/80 intermediate events seasonal,
+46 summer-peaking/23 winter-peaking/11 neither) is **withdrawn**. The
+script that produced it was never committed. Six reconstruction
+attempts (Round 21) landed at 22-32/80, not 69/80, and the exact
+original methodology is not recoverable from its prose description.
+This is not drift; it is the direct, concrete consequence of the
+scratchpad-only failure mode this project has now spent two rounds
+closing.
+
+**Canonical replacement, committed as dbt models**
+(`dbt/models/marts/int_seasonal_classification.sql`,
+`fct_entry_events_final.sql`), not a Python script — tested with 14 dbt
+tests, all passing. Definition, and why it's this project's own
+considered reading rather than an attempt to match the withdrawn
+number (full reasoning in the model's own docstring, condensed here):
+
+- **Window: relative periods T+1 through T+8**, not the full observed
+  horizon (T+37 for the earliest cohorts). Matches the -4/+8 window
+  used everywhere else in this project; avoids conflating true
+  recurring seasonality with late-horizon market exit/restructuring,
+  a different phenomenon; gives every event comparable exposure
+  regardless of cohort age (a full-horizon test structurally favors
+  early cohorts).
+- **COVID-excluded quarters dropped from the window** (structurally
+  depressed volume for every carrier, unrelated to true seasonality).
+- **Winter = calendar Q1/Q4, summer = Q2/Q3.**
+- **Bidirectional majority-rule test**: more than half of observed
+  winter quarters below the 500-passenger floor and more than half of
+  summer quarters at/above it (or the reverse) -> seasonal.
+- Requires >=1 observed quarter in each season to classify at all.
+
+**Result: 29 of 80 intermediate events (36.2%) are seasonal** — 18
+summer-peaking, 11 winter-peaking, 51 fold into `transient` (matching
+"transient(final) = strict transient + non-seasonal intermediate").
+`duration_group_final`: **sustained 160 events / 151 routes / 16 cohort
+quarters (unchanged, see below) — seasonal 29 events / 26 routes / 6
+cohort quarters — transient 130 events / 118 routes / 12 cohort
+quarters.**
+
+**Sustained is confirmed unaffected, not assumed.** `sustained` and
+strict dbt-native `transient` pass through `duration_group_final`
+unchanged by construction (the model only touches `intermediate`); a
+dbt test (`fct_entry_events_final`, `dbt_utils.expression_is_true`)
+asserts the sustained-group row count is identical between
+`fct_entry_events.duration_group` and `fct_entry_events_final.
+duration_group_final`, and passes. Re-running the sustained event study
+against the new panel reproduces **-10.742437 on-impact, -22.194258
+peak, W=16.379/p=0.0026 joint pre-trend — bit-identical to six decimal
+places** against the pre-reclassification numbers. The headline finding
+is untouched. No stop-and-report was triggered because no headline
+number moved.
+
+**Both new groups are thin, reported plainly rather than adjusted
+away.** Seasonal (26 routes, 6 cohort quarters) is well below this
+project's 12-quarter cohort floor and gives very wide standard errors
+(SE 6-17 across the event-study window) — genuinely underpowered, not
+a null result. Transient-final (118 routes, 12 cohort quarters) sits
+exactly at the floor.
+
+**New event studies, canonical groups** (Callaway & Sant'Anna,
+not_yet_treated controls):
+
+| | On-impact | Peak (rel. period 2) | Joint pre-trend (diagonal approx.) |
+|---|---|---|---|
+| Sustained | -10.74 | -22.19 | W=16.38, p=0.0026, REJECTS |
+| Seasonal | -1.31 | +0.47 | W=8.37, p=0.0788, fails to reject (n=26, likely underpowered) |
+| Transient | +0.18 | +0.08 | W=31.14, p<0.0001, REJECTS |
+
+Transient's post-period path is noisier and less monotonically positive
+than the withdrawn split's version, but the qualitative story survives:
+near-zero-to-positive near-term, rising toward a significant positive
+value by +8 (+22.27, SE 8.09).
+
+**Downstream code updated**: `build_panel.py` now reads
+`duration_group_final` from `fct_entry_events_final` (one-line change,
+verified to reproduce the sustained group bit-for-bit); `event_study.py`
+and `entrant_presence.py`'s group lists changed from
+sustained/transient/intermediate to sustained/seasonal/transient.
+`seasonal_classification.py` (the withdrawn Python reconstruction
+attempt) is left committed, clearly labeled as unverified and unused
+downstream, for the same transparency reason the 0.0%-not-0.8% Module 5
+correction was reported as measured rather than adjusted.
+
+**A second non-determinism bug found and fixed in the same sweep**:
+`leave_one_carrier_out.py`'s `carrier_of_route` was built via
+`route_carrier.set_index("route_str")["entrant_carrier"].to_dict()`
+against an `ORDER BY`-less query — for the handful of routes with
+multiple clean entrants from different carriers, `to_dict()` silently
+kept whichever duplicate row DuckDB fetched last, non-deterministically.
+Caught because the script's own output differed across runs during this
+round's work (excl_F9 varied between -8.59, -9.78, and -9.46 across
+three earlier runs). Fixed to use the same first-clean-entry logic
+(explicit `ORDER BY` plus the `entrant_carrier` tie-break) as
+`build_panel.py` -- verified by running twice and diffing, bit-identical.
+This is the exact same class of bug as Round 21's `build_panel.py` fix,
+in a different script; the standing rule's audit did not, and could
+not, catch a bug like this by inspection alone -- only by actually
+running things twice and diffing, which is now part of this round's
+verification, not just Round 21's.
+
+### 2. Goodman-Bacon: TWFE and structure verified exactly, magnitudes withdrawn
+
+Per instruction: either update the per-bucket DiD magnitudes to what
+the committed implementation produces, or mark them not reproducible
+and remove them, keeping the qualitative finding. **Chosen: remove.**
+Updating was considered and rejected -- the committed implementation's
+clean-bucket average is negative (-10.12), not the documented +0.90, so
+"updating" would not preserve the qualitative finding
+("clean positive / forbidden negative") the README built an argument on;
+it would silently replace one claim with a different, incompatible one.
+That is a more serious problem than an unreproducible magnitude, and
+reporting it plainly is the honest path, not picking whichever number
+is convenient.
+
+**What's verified and kept in the README**: TWFE = +7.00 (SE 2.31, 95%
+CI [2.47, 11.53]), exact match. Comparison structure: 17 cohort-quarters,
+289 total pairwise comparisons, 153 clean/136 forbidden -- 52.9%/47.1%
+by raw count and 99.1%/0.9% by weight, both matching the documented
+47.1%/0.9% figure exactly. **What's withdrawn**: the +0.90/-4.94
+per-bucket magnitudes, and the specific sign contrast they implied.
+README §3 now states only what's verified.
+
+### 3. Sun-Abraham: delivered via R, not withdrawn
+
+Per instruction: route through R's `fixest::sunab()` (the reference
+implementation) via the existing `rpy2` bridge, rather than withdraw the
+claim. **Succeeded.** New script: `src/analysis/sun_abraham_r.py`.
+Required installing R's `fixest` package (`install.packages("fixest")`,
+clean build, no new system dependencies beyond what `HonestDiD`'s R
+environment already required).
+
+One implementation detail worth recording: `fixest::sunab()`'s formula
+macro computes the interaction-weighted per-relative-period coefficients
+internally -- `coef(fit)` already comes out named
+`quarter_index::<relative_period>`, one row per relative period, not per
+cohort. The first version of this script called
+`aggregate(fit, agg="att")` (a single pooled ATT, the wrong aggregation
+for an event-study table) and returned an empty per-period result;
+fixed to read `fit$coeftable` directly.
+
+**Result: on-impact -10.83 (C&S: -10.74), peak -20.75 at relative period
+2 (C&S: -22.19) -- same sign, same shape, closely tracking the C&S path
+throughout the -4/+8 window.** This is what the README's original
+"Sun-Abraham... peak ~= -20" claim asserted; it is now backed by a
+committed, re-runnable script instead of an unreproducible number.
+
+### 4. GCP closed
+
+`README.md` and `aviation_entry_effects_build_plan.md` both amended to
+remove "if a GCP project is ever provisioned" and similar conditional
+framing. Architecture stated as built and permanent: dbt-modeled DuckDB
+warehouse, 139 automated data-quality tests, engine-neutral SQL as a
+deliberate portability property of the codebase (not an unfinished
+migration). GCP will not be provisioned -- stated as a closed decision,
+not a pending one.
+
+### 5. Final verification
+
+**Two clean runs of `run_full_analysis.py`, from a fully emptied
+`data/analysis/`, confirmed bit-identical**: `diff -rq` between the two
+runs' complete output directories (including the binary
+`module4_panel.parquet`) produced zero output -- every byte of every
+file matched. This is the rigorous version of Round 21's "two clean
+dbt rebuilds" claim, now covering the full analysis suite, not just the
+sustained-group event study.
+
+`pytest`: 41/41 passing throughout this round.

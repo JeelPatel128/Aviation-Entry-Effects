@@ -17,6 +17,13 @@ Estimation universe (documented simplification, unchanged since Round 8):
   as a clean cohort, but not truly never-treated either).
 - COVID quarters (2020 Q1 - 2021 Q4, quarter_index 21-28) dropped from
   the estimation panel per the build plan.
+
+duration_group (2026-08-19, PROGRESS.md Round 22): reads
+duration_group_final from fct_entry_events_final -- sustained/seasonal/
+transient, the canonical grouping. 'sustained' is a straight pass-
+through of fct_entry_events.duration_group (see that model's own test:
+the sustained-group count is asserted identical between the two
+tables), so the headline event study is unaffected by this join.
 """
 from __future__ import annotations
 
@@ -39,7 +46,7 @@ def build_panel(db_path: Path = DEFAULT_DB_PATH) -> pd.DataFrame:
     # scan absent one, and downstream .groupby().first() tie-breaking
     # (below) must not depend on incidental fetch order.
     events_all = con.execute(
-        "select * from main.fct_entry_events "
+        "select * from main.fct_entry_events_final "
         "order by origin_metro, dest_metro, entrant_carrier, entry_year, entry_quarter"
     ).fetchdf()
     events_clean = events_all[events_all["is_clean_cohort"]].copy()
@@ -68,7 +75,7 @@ def build_panel(db_path: Path = DEFAULT_DB_PATH) -> pd.DataFrame:
         .first()
     )
     cohort_map = first_clean["entry_quarter_index"].to_dict()
-    group_map = first_clean["duration_group"].to_dict()
+    group_map = first_clean["duration_group_final"].to_dict()
 
     any_raw_entry = set(zip(events_all["origin_metro"], events_all["dest_metro"]))
     treated_routes = set(cohort_map.keys())

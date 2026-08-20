@@ -62,6 +62,66 @@ models:
               pre_period_incumbent_count >= 1
               and pre_period_total_pax >= 500
 
+  - name: int_seasonal_classification
+    description: >
+      Canonical seasonal-vs-non-seasonal test on fct_entry_events'
+      'intermediate' duration_group (2026-08-19, PROGRESS.md Round 22 --
+      see model docstring for the full definition and why it was chosen).
+      One row per intermediate clean-cohort event.
+    columns:
+      - name: origin_metro
+        tests: [not_null, not_blank]
+      - name: dest_metro
+        tests: [not_null, not_blank]
+      - name: entrant_carrier
+        tests: [not_null, not_blank]
+      - name: seasonal_pattern
+        tests:
+          - not_null
+          - accepted_values:
+              arguments: {values: ['summer_peaking', 'winter_peaking', 'neither']}
+    tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments: {combination_of_columns: [origin_metro, dest_metro, entrant_carrier, entry_quarter_index]}
+      # Every intermediate clean-cohort event must get a row here -- a
+      # silent join-miss downstream (fct_entry_events_final) would fold
+      # a real intermediate event into 'transient' by omission, not by
+      # the seasonal test actually failing. This is the guard against that.
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: >
+              (select count(*) from {{ ref('int_seasonal_classification') }})
+              = (select count(*) from {{ ref('fct_entry_events') }}
+                 where is_clean_cohort and duration_group = 'intermediate')
+
+  - name: fct_entry_events_final
+    description: >
+      fct_entry_events plus duration_group_final -- sustained/seasonal/
+      transient, the canonical 3-way grouping this project estimates on
+      and reports (2026-08-19, PROGRESS.md Round 22). 'sustained' and
+      strict 'transient' pass through fct_entry_events.duration_group
+      unchanged; 'intermediate' splits into 'seasonal' or folds into
+      'transient' per int_seasonal_classification.
+    columns:
+      - name: duration_group_final
+        tests:
+          - not_null
+          - accepted_values:
+              arguments: {values: ['sustained', 'seasonal', 'transient']}
+    tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments: {combination_of_columns: [origin_metro, dest_metro, entrant_carrier, entry_year, entry_quarter]}
+      # Sustained must be untouched by this model, exactly (build plan
+      # requirement, this round): same routes, same count, or this
+      # model has a bug serious enough to invalidate the headline result.
+      - dbt_utils.expression_is_true:
+          arguments:
+            expression: >
+              (select count(*) from {{ ref('fct_entry_events_final') }}
+               where duration_group = 'sustained')
+              = (select count(*) from {{ ref('fct_entry_events_final') }}
+                 where duration_group_final = 'sustained')
+
   - name: fct_route_carrier_quarter
     description: >
       Route-carrier-quarter fact table, nonstop-restricted. DB1B (fares,

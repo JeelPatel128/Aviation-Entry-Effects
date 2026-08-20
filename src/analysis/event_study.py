@@ -1,19 +1,21 @@
 """Module 4 Step 2 (generalized): Callaway & Sant'Anna (2021) event study
-for any of the three entry-duration groups `fct_entry_events` actually and
-reproducibly classifies -- sustained / transient / intermediate, straight
-from the dbt model's own CASE statement -- against not-yet-treated/
-never-treated controls, plus the diagonal-covariance joint pre-trend Wald
-test. `estimate_sustained_effect.py` is a thin backward-compatible wrapper
+for any of the three canonical entry-duration groups -- sustained /
+seasonal / transient, from `fct_entry_events_final.duration_group_final`
+(PROGRESS.md Round 22) -- against not-yet-treated/never-treated controls,
+plus the diagonal-covariance joint pre-trend Wald test.
+`estimate_sustained_effect.py` is a thin backward-compatible wrapper
 around `fit_event_study(panel, "sustained")`.
 
-**Not the same three groups as PROGRESS.md Round 9's "sustained / seasonal
-/ transient(final)."** That further split of `intermediate` into a
-seasonal-service group and a folded-into-transient remainder was ad hoc
-analysis, never committed, and this project's attempt to reconstruct it
-(`seasonal_classification.py`) does not reproduce the documented figures
--- see that script's docstring. `intermediate` is reported here as its
-own group, honestly labeled, rather than force-relabeled to match a
-number this code can't verify.
+**Round 9's original "sustained/seasonal/transient(final)" split
+(69/80 intermediate events seasonal) is withdrawn**, not reproduced --
+that ad hoc script was never committed, and this project's reconstruction
+attempts (`seasonal_classification.py`, six variants) landed at 22-32/80,
+not 69/80. `int_seasonal_classification.sql` / `fct_entry_events_final.sql`
+define this project's own canonical seasonal test going forward (29/80
+seasonal under that definition) -- see those models' docstrings for the
+full definition and rationale. `sustained` is a byte-for-byte pass-through
+of `fct_entry_events.duration_group` either way (asserted by a dbt test),
+so the headline finding is unaffected by any of this.
 """
 from __future__ import annotations
 
@@ -28,7 +30,7 @@ from scipy import stats
 
 from src.analysis.build_panel import DEFAULT_OUT_PATH as DEFAULT_PANEL_PATH
 
-DURATION_GROUPS = ["sustained", "transient", "intermediate"]
+DURATION_GROUPS = ["sustained", "seasonal", "transient"]
 DEFAULT_OUT_DIR = Path(__file__).resolve().parents[2] / "data" / "analysis" / "event_study"
 
 

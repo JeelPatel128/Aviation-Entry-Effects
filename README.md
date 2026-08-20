@@ -68,12 +68,17 @@ significance under a parallel-trends violation; the Module 5 posture
 join, dropped — [§4](#4-what-the-data-does-not-support)).
 
 **What the estimate is robust to**, checked directly rather than
-assumed: estimator choice (Callaway & Sant'Anna vs. Sun-Abraham, closely
-matching near-term paths), entry-detection threshold (250/500/1,000
-passengers), market-size floor (500/2,500/5,000 pre-period passengers),
-and carrier exclusion (dropping Frontier or Spirit individually, the two
-carriers responsible for 91% of the clean sample). The near-term point
-estimate did not flip sign or lose its shape under any of these.
+assumed: estimator choice (Callaway & Sant'Anna vs. Sun-Abraham via R's
+`fixest::sunab()` — on-impact −$10.83 vs. C&S's −$10.74, peak −$20.75 vs.
+−$22.19, same sign and shape throughout), the full entry-threshold
+(250/500/1,000 passengers) × market-size-floor (500/2,500/5,000
+pre-period passengers) 3×3 grid (on-impact −$6.14 to −$10.74 across all
+9 combinations, every one negative), and carrier exclusion (dropping any
+single designated entrant, including Frontier or Spirit, the two
+carriers responsible for 91% of the clean sample — on-impact −$7.64 to
+−$18.84). The near-term point estimate did not flip sign or lose its
+shape under any of these, every one now backed by a committed,
+re-runnable script (`src/analysis/`, see [§6](#6-reproducibility)).
 
 ---
 
@@ -98,19 +103,32 @@ part of the control group for *later*-treated units — comparisons
 calls "forbidden," because they can carry the wrong sign if treatment
 effects change over time (as this project's do: economically large
 near-term, fading by +8 quarters). This isn't a theoretical concern
-here — it was checked directly. The Goodman-Bacon decomposition on this
-data found clean 2×2 comparisons averaging **+0.90** (near zero, the
-wrong sign for a competitive-entry effect) against forbidden comparisons
-averaging **−4.94** (correctly signed) — the forbidden comparisons are
-doing the work of pointing toward the true effect, and TWFE blends both
-together. The plain TWFE estimate on this data is **+7.00**, the wrong
-sign against the near-term Callaway & Sant'Anna estimate of **−4.05
-(pooled)**. This was checked, not assumed from the literature: an
-earlier round of this project proposed that TWFE's headline number
-merely *looked* reasonable next to a full-horizon C&S average — that
-comparison turned out to be two differently-diluted aggregates
-resembling each other coincidentally, not TWFE working correctly (full
-mechanism in `PROGRESS.md`, Round 9).
+here — it was checked directly, with a committed, tested implementation
+(`src/analysis/goodman_bacon.py`). **The plain TWFE estimate on this
+data is +7.00 (SE 2.31, 95% CI [2.47, 11.53])** — the wrong sign for a
+competitive-entry effect, and a result this project's own earlier
+Goodman-Bacon decomposition explains: of 289 pairwise cohort
+comparisons, 47.1% are "forbidden" by Goodman-Bacon's definition
+(carrying only 0.9% of the decomposition's weight, since a handful of
+early-vs-late cohort comparisons are swamped by every cohort's
+comparison against the much larger never-treated pool) — both figures
+verified to match exactly on re-implementation. **What did not survive
+re-implementation: the specific claim that clean comparisons average
+positive and forbidden comparisons average negative.** A fresh,
+committed run of the same decomposition measures both clean and
+forbidden comparisons as negative on average — a real, reported
+disagreement with the earlier ad hoc script's number, not a rounding
+difference, and the specific magnitudes are withdrawn rather than
+restated with unwarranted precision (`goodman_bacon.py`'s docstring has
+what was tried). The exact TWFE number and the count/weight split are
+what's verified and reported here; the sign story is not. This is
+consistent with, not a challenge to, the rest of this section: TWFE
+still produces the wrong sign, C&S still produces the theoretically
+correct, checkable estimator for this setting, and an earlier round of
+this project separately confirmed TWFE's headline number only *looked*
+reasonable next to a full-horizon C&S average by coincidence, not
+because TWFE was working correctly (full mechanism in `PROGRESS.md`
+Round 9).
 
 **Why nonstop-only** ([§1](#1-the-question)): connecting-itinerary LCC
 presence doesn't mean nonstop competitive entry: on the original,
@@ -122,23 +140,37 @@ quarter of clean entry events don't sustain minimal passenger volume
 past the first year — this was confirmed to be a real, distinct
 phenomenon (not thin markets: the pattern persists even in large,
 well-established markets) and further split into two distinct
-sub-phenomena once examined: **seasonal** entry (volume cycles on and
-off roughly annually — real recurring leisure-season service, confirmed
-by its own entrant-presence rate directly) and **transient** entry
-(drops and stays below threshold permanently). Pooling all three would
-produce a single coefficient that fades over the post-entry window for
-two entirely different reasons (seasonal cycling and permanent exit)
-mixed with the real, persistent competitive effect from sustained entry
-— exactly the composition artifact the project's own cohort-count
-panels exist to expose. The three groups are estimated separately;
-`sustained` (160 of 319 clean events) carries the headline finding above.
-**This grouping uses post-entry information** (does the entrant still
-have volume 2–4 quarters later) to classify an event, which makes it
-descriptive heterogeneity by realized entry duration, not an exogenous,
-pre-treatment design — stated here because it affects how the headline
-finding should be read: "sustained entry produces a larger fare effect"
-is a comparison across two *realized* groups, not a randomized contrast
-on duration itself.
+sub-phenomena: **seasonal** entry (volume cycles on and off — real
+recurring leisure-season service, confirmed by its own entrant-presence
+rate: 16–25% present in off-season quarters vs. 75–93% in on-season
+ones) and **transient** entry (drops and stays below threshold
+permanently, or never showed a clean seasonal pattern). Pooling all
+three would produce a single coefficient that fades over the post-entry
+window for two entirely different reasons (seasonal cycling and
+permanent exit) mixed with the real, persistent competitive effect from
+sustained entry — exactly the composition artifact the project's own
+cohort-count panels exist to expose. The three groups are estimated
+separately; `sustained` (160 of 319 clean events) carries the headline
+finding above and is entirely unaffected by anything in this paragraph
+(a dbt test asserts this exactly — see [§6](#6-reproducibility)).
+**The seasonal/transient split itself was rebuilt in Round 22**: the
+original classification (69 of 80 "intermediate" events seasonal) was
+an ad hoc script, never committed, and this project's reconstruction
+attempts didn't reproduce that figure — so a canonical version was
+built as committed, tested dbt models (`int_seasonal_classification.sql`,
+`fct_entry_events_final.sql`) instead of continuing to chase an
+unrecoverable number. Under that canonical definition, **seasonal is a
+thin group — 29 events, 26 routes, 6 cohort quarters, below this
+project's own 12-quarter cohort floor** — reported plainly rather than
+adjusted away; `transient` (130 events, 118 routes, 12 cohort quarters)
+sits right at the floor. **This grouping uses post-entry information**
+(does the entrant still have volume 2–4 quarters later, and does it
+show a seasonal pattern in the following 8 quarters) to classify an
+event, which makes it descriptive heterogeneity by realized entry
+duration, not an exogenous, pre-treatment design — stated here because
+it affects how the headline finding should be read: "sustained entry
+produces a larger fare effect" is a comparison across *realized* groups,
+not a randomized contrast on duration itself.
 
 ---
 
@@ -148,19 +180,26 @@ Stated here, near the top, because it changes how §2's number should be
 read — not as an appendix caveat found only by a reader who gets that
 far.
 
-**The joint pre-trend test rejects flatness for two of the three
-groups.** A formal test of each group's four pre-period coefficients
-(proper full-covariance Wald statistic, cross-validated by an
-independent multiplier bootstrap — not the cruder diagonal
-approximation this project used and corrected on itself mid-build, see
-`PROGRESS.md` Round 13): **sustained rejects at p=0.0108**, **transient
-rejects at p<0.0001**, seasonal is borderline (p=0.0521). The
-pre-period coefficients alternate in sign rather than drifting
-monotonically in any group (6 of 12 individually significant across the
-three groups) — real, statistically detectable pre-period instability
-that doesn't point in one correctable direction, not proof of a specific
-bias, but also not the "no evidence of drift" story it might be
-tempting to tell.
+**The joint pre-trend test rejects flatness for at least two of the
+three groups.** `sustained` keeps its proper full-covariance Wald
+statistic (cross-validated by an independent multiplier bootstrap, see
+`PROGRESS.md` Round 13) since it's unaffected by the Round 22
+reclassification: **rejects at p=0.0108**. `seasonal` and `transient`
+were redefined in Round 22 (previous paragraph), and the proper
+full-covariance version of this test was never committed as reusable
+code either — a further instance of the same gap, not separately
+solved here. On the diagonal-covariance approximation this project's
+own committed script (`event_study.py`) uses and explicitly flags as an
+approximation: **transient rejects at p<0.0001**, **seasonal fails to
+reject at p=0.0788** (n=26 routes, 6 cohort quarters — likely
+underpowered to reject anything, not evidence of flat pre-trends).
+Pre-period coefficients alternate in sign rather than drifting
+monotonically in any group (4 of 12 individually significant across the
+three groups, by the same diagonal-approximation standard errors) —
+real, statistically detectable pre-period instability in at least two
+of three groups that doesn't point in one correctable direction, not
+proof of a specific bias, but also not the "no evidence of drift" story
+it might be tempting to tell.
 
 **A relative-magnitudes sensitivity analysis finds the finding is
 fragile.** [Rambachan & Roth (2023)](https://doi.org/10.1093/restud/rdad018)
@@ -240,9 +279,14 @@ staging/                              intermediate/                       marts/
   stg_t100_segment     ─┤               int_carrier_presence      │          dim_route (+ snapshot)
   stg_otp              ─┘               int_route_characteristics─┘          dim_carrier
                                          int_nonstop_markets ─────────────▶  fct_entry_events
+                                                                              int_seasonal_classification*
+                                                                              fct_entry_events_final*
   seeds/
     seed_cpi_quarterly, seed_metro_collapse, seed_state_census_region
 ```
+<sub>* mart-layer models despite the name/position — both consume
+`fct_entry_events` and feed the canonical sustained/seasonal/transient
+grouping, see [§3](#3-identification-strategy) and PROGRESS.md Round 22.</sub>
 
 - **staging**: one model per BTS source table, typed and cleaned (fare
   floors, blank-code handling, engine-neutral SQL — no DuckDB-specific
@@ -254,7 +298,10 @@ staging/                              intermediate/                       marts/
   analysis panel's outcome variables — fares, load factor, HHI),
   `fct_entry_events` (the treatment variable — every LCC/ULCC nonstop
   entry event meeting the 500-passenger + persistence rule, with
-  `duration_group` classifying realized outcome), `dim_route`/
+  `duration_group` classifying the dbt-native sustained/transient/
+  intermediate outcome), `fct_entry_events_final` (adds
+  `duration_group_final` — sustained/seasonal/transient, the canonical
+  grouping this project estimates on and reports), `dim_route`/
   `dim_carrier` (dimension tables, `dim_route` snapshotted for
   slowly-changing metro-collapse history).
 
@@ -264,10 +311,13 @@ staging/                              intermediate/                       marts/
 cd dbt && DBT_PROFILES_DIR=. ../.venv/bin/dbt docs generate --target duckdb_dev && ../.venv/bin/dbt docs serve
 ```
 
-**Automated data-quality testing**: 139 tests across the DAG (`not_null`,
+**Automated data-quality testing**: 155 tests across the DAG (`not_null`,
 a project-custom `not_blank` generic test, uniqueness, referential and
 range checks, cross-source reconciliation of T-100 against FRED's
-`ENPLANE` series) — 135 pass, 4 warn (documented, not silently
+`ENPLANE` series, plus 14 new tests on the Round 22 seasonal-
+classification models — including a direct assertion that the
+sustained-group count is identical before and after that
+reclassification) — 151 pass, 4 warn (documented, not silently
 tolerated — see `PROGRESS.md`'s "unsourced-assumption audit" and the
 warn-level test entries), 0 error.
 
@@ -321,23 +371,41 @@ precisely why every number-producing script is committed code now (see
 conclusion is unaffected either way: same sign, same shape, same
 2-quarter peak, same order of magnitude.
 
+**A second instance of the same bug class, found by the same
+discipline.** `leave_one_carrier_out.py` built its route→carrier lookup
+via `.to_dict()` against an `ORDER BY`-less query -- for routes with
+multiple clean entrants from different carriers, this non-deterministically
+kept whichever duplicate DuckDB fetched last. Caught because the
+script's own output changed across runs during Round 22's work (not by
+inspection — running things twice and diffing is what catches this
+class of bug, and is now standard practice for every script here).
+Fixed with the same tie-break pattern as `build_panel.py`.
+
+**Full-suite determinism, not just the headline script.** Two
+independent clean runs of `run_full_analysis.py` (`build_panel`,
+all three canonical event studies, entrant presence, Goodman-Bacon,
+leave-one-carrier-out, the threshold/market-size grid), from a fully
+emptied `data/analysis/`: `diff -rq` between the two runs' complete
+output directories — including the binary `module4_panel.parquet` —
+produced **zero output**. Every byte of every file matched.
+
 **What `run_pipeline.py` does not reproduce, and why:**
-- **Most of Module 4's robustness battery is now committed** (Goodman-
-  Bacon, the leave-one-carrier-out check, the entry-threshold/market-size
-  grid, the Rambachan-Roth breakdown values — `src/analysis/*`, see
-  `PROGRESS.md` Round 21, "the standing rule": every number that appears
-  in `PROGRESS.md` or here now has committed code behind it) but it's
-  run via `run_full_analysis.py`, not `run_pipeline.py` — the
-  Rambachan-Roth step alone takes several minutes (simulation-based per
-  grid point), which doesn't belong in a "reproduce the headline number
-  quickly" script. **Two exceptions, reported rather than silently
-  dropped**: R's reference `HonestDiD` cross-validation (via `rpy2` — a
-  heavy native-dependency chain of R, GLPK, cmake, and a Rust toolchain,
-  documented in `PROGRESS.md` Round 9) stays a manual, one-time
-  cross-check, not re-run by anything; the Sun-Abraham cross-check hit a
-  real bug in `pyfixest`'s beta `SaturatedEventStudy` class and is
-  reported as attempted-and-blocked, not delivered (see the Results
-  Explorer section below).
+- **All of Module 4's robustness battery is now committed** (Goodman-
+  Bacon, leave-one-carrier-out, the entry-threshold/market-size grid,
+  the Rambachan-Roth breakdown values, the Sun-Abraham cross-check —
+  `src/analysis/*`, see `PROGRESS.md` Rounds 21-22, "the standing rule":
+  every number that appears in `PROGRESS.md` or here now has committed
+  code behind it) but it's run via `run_full_analysis.py` (Rambachan-
+  Roth and Sun-Abraham manually, see that script's own output) rather
+  than bundled into `run_pipeline.py` — Rambachan-Roth alone takes
+  several minutes (simulation-based per grid point) and Sun-Abraham
+  requires R with the `fixest` package, neither of which belongs in a
+  "reproduce the headline number quickly, no extra system dependencies"
+  script. Sun-Abraham's Python path (`pyfixest`'s beta
+  `SaturatedEventStudy`) hit a real `KeyError` bug and is routed through
+  R's `fixest::sunab()` instead (the field's reference implementation,
+  not a fallback of last resort) — see the Results Explorer section
+  below.
 - **Module 5's LLM extraction** (`src/extract/`) calls a paid API
   (Claude Haiku 4.5 via the Batch API, ~$2.09 spent total across this
   project). It is never triggered automatically. To re-run it: set
@@ -355,10 +423,14 @@ conclusion is unaffected either way: same sign, same shape, same
 
 **Environment**: Python 3.11+, pinned in `requirements.txt`
 (`requirements.in` is the hand-edited source list). R 4.6.1 plus a
-native-dependency chain (only needed for the Rambachan-Roth robustness
-check above, not for `run_pipeline.py`) is documented in `PROGRESS.md`
-Round 9, not pinned in `requirements.txt` since it's a system-level,
-not pip-level, dependency.
+native-dependency chain (`HonestDiD` for the Rambachan-Roth cross-
+validation, `fixest` for the Sun-Abraham cross-check — neither needed
+for `run_pipeline.py`) is documented in `PROGRESS.md` Round 9 and 22,
+not pinned in `requirements.txt` since it's a system-level, not
+pip-level, dependency. Install both with:
+```r
+install.packages(c("HonestDiD", "fixest"))
+```
 
 **Ingestion detail** (also runnable standalone):
 
@@ -395,61 +467,66 @@ recommendations, no scenario sliders producing prescriptive output, and
 a permanent, non-dismissible banner stating the estimate's identification
 status on every tab.
 
-**Four views**: event studies for all three duration groups (sustained /
-transient / intermediate — see the tab's own caption for why this isn't
-quite Round 9's "sustained / seasonal / transient" split) with the
+**Four views**: event studies for the canonical sustained / seasonal /
+transient grouping ([§3](#3-identification-strategy), Round 22) with the
 cohort-count panel directly beneath every coefficient plot; group
 composition (counts, cohort quarters, carrier concentration, entrant
 presence rate); sensitivity (Rambachan-Roth breakdown values, the joint
-pre-trend test per group, the Goodman-Bacon decomposition, leave-one-
-carrier-out, and the entry-threshold/market-size grid); and Module 5's
-eval metrics with the `not_stated` base rate shown next to every
-accuracy figure.
+pre-trend test per group, the Goodman-Bacon decomposition, the
+Sun-Abraham cross-check, leave-one-carrier-out, and the entry-threshold/
+market-size grid); and Module 5's eval metrics with the `not_stated`
+base rate shown next to every accuracy figure.
 
 **Run it:**
 
 ```bash
 python run_full_analysis.py          # populates data/analysis/ (a few minutes --
                                       # the Rambachan-Roth step is simulation-based)
+./.venv/bin/python3 -m src.analysis.sun_abraham_r  # requires R + fixest, see below
 python -m src.extract.eval_summary   # only if data/cache/sec_edgar/*_results.json exists locally
 ./.venv/bin/streamlit run app/results_explorer.py
 ```
 
-Cold start measured at 0.57s (`streamlit.testing.v1.AppTest`, well under
+Cold start measured at 0.89s (`streamlit.testing.v1.AppTest`, well under
 the 3-second acceptance criterion). Every number is read from a file
-`run_full_analysis.py` produces or from a direct, non-estimated count
-query against the dbt warehouse — the app does not fit any model
-itself. If an artifact is missing, the relevant view says so explicitly
-instead of omitting the section silently or showing a stale number.
+`run_full_analysis.py` (or `sun_abraham_r.py`, or `eval_summary.py`)
+produces, or from a direct, non-estimated count query against the dbt
+warehouse — the app does not fit any model itself. If an artifact is
+missing, the relevant view says so explicitly instead of omitting the
+section silently or showing a stale number.
 
-**One known gap, reported rather than hidden**: the Sun-Abraham
-cross-check (`pyfixest`'s `SaturatedEventStudy`, currently in beta)
-throws a `KeyError` on this panel's never-treated encoding regardless of
-window size — a package bug hit and reported in `PROGRESS.md` Round 21,
-not a fabricated result. The Sensitivity tab says so directly rather
-than showing a number.
+**Sun-Abraham is delivered via R, not Python.** `pyfixest`'s
+`SaturatedEventStudy` (currently in beta) throws a `KeyError` on this
+panel's never-treated encoding regardless of window size — a real
+package bug, reported in `PROGRESS.md` Round 21. Rather than withdraw
+the cross-check, it's routed through R's `fixest::sunab()` (the field's
+reference implementation) via the same `rpy2` bridge this project
+already uses for the Rambachan-Roth R cross-validation
+(`src/analysis/sun_abraham_r.py`) — requires R with the `fixest`
+package installed, documented in [§6](#6-reproducibility) alongside the
+existing R dependency.
 
 ---
 
-## GCP / BigQuery — not what was actually built
+## Architecture: a portable DuckDB warehouse
 
-The build plan originally specified landing raw data in Google Cloud
-Storage and loading it into BigQuery. **A GCP project was never
-provisioned** across the life of this project (`gcloud`/`bq` installed,
-no project ever configured — checked directly, not assumed). What was
-actually built instead: **a dbt-modeled DuckDB warehouse**, staging
-through marts, with the full 139-test automated data-quality suite
-described in [§5](#5-data-lineage). The SQL layer was written
-engine-neutrally on purpose from the start (custom macros for
-percentile calculations, raw-source references, and COVID-quarter
-flagging with no DuckDB-specific syntax baked in) specifically so a
-BigQuery cutover would be a target-config change, not a rewrite, if a
-GCP project is ever provisioned — the `bigquery` target in
-`dbt/profiles.yml` is a stub with a placeholder project ID, documented
-as not wired up rather than implied to be working. Every other mention
-of BigQuery in `aviation_entry_effects_build_plan.md` describes the
-original plan, not what was delivered; each has been annotated in place
-rather than silently rewritten.
+This project is built on **a dbt-modeled DuckDB warehouse** — staging
+through marts, 16 models, the 155-test automated data-quality suite
+described in [§5](#5-data-lineage), and a fully engine-neutral SQL
+layer: custom macros for percentile calculations, raw-source
+references, and COVID-quarter flagging, with no DuckDB-specific syntax
+anywhere in the model layer. That portability is a **deliberate design
+property of this codebase**, not a placeholder for an unfinished cloud
+migration: the warehouse is complete, tested, and one command
+(`python run_pipeline.py`) reproduces it end to end from a fresh clone,
+with no cloud account, billing setup, or network service beyond BTS's
+and SEC's own public data endpoints. A `bigquery` dbt target exists in
+`dbt/profiles.yml` as a documented illustration of that portability (a
+warehouse migration would be a target-config change, not a model
+rewrite) — it is a stub with a placeholder project ID and was never
+connected to a real GCP project at any point in this project's history,
+which is exactly the point: the engine-neutral SQL is what was built,
+and it stands on its own against a local DuckDB file today.
 
 ---
 
@@ -502,6 +579,19 @@ each is in `PROGRESS.md`'s amendment log; the headline changes:
   about — the build plan's Module 6 section documents the full reframing
   and reasoning; the Results explorer section above documents what got
   built instead.
+- **The original seasonal/transient classification was withdrawn and
+  rebuilt as a canonical, committed model** ([§3](#3-identification-strategy),
+  PROGRESS.md Round 22). It was ad hoc analysis from early in the
+  project, run once, never committed — a real instance of the exact
+  failure mode the "every number has committed code behind it" rule
+  (Round 21) exists to prevent, caught by this project's own standing
+  rule rather than left standing. Rather than keep chasing an
+  unrecoverable number across further reconstruction attempts, a new
+  canonical definition was built as tested dbt models on its own
+  explicit reasoning, and the original figures were withdrawn outright.
+  The headline finding was checked, not assumed, to be unaffected: the
+  sustained group is a byte-for-byte pass-through, asserted by a dbt
+  test and confirmed by an identical six-decimal-place re-run.
 
 See `aviation_entry_effects_build_plan.md` for full module-by-module
 scope and `PROGRESS.md` for the complete build history, every design

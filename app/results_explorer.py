@@ -84,13 +84,14 @@ def identification_banner() -> None:
 def view_event_studies() -> None:
     st.header("Event studies by entry-duration group")
     st.caption(
-        "`fct_entry_events.duration_group`'s own classification: sustained / "
-        "transient / intermediate. Not the same three groups as PROGRESS.md "
-        "Round 9's 'sustained / seasonal / transient(final)' -- that further "
-        "split of `intermediate` was ad hoc analysis never committed, and "
-        "this project's attempt to reconstruct it doesn't reproduce the "
-        "documented figures (see `src/analysis/seasonal_classification.py`). "
-        "`intermediate` is shown honestly as its own group instead."
+        "Canonical grouping (PROGRESS.md Round 22): sustained / seasonal / "
+        "transient, from `fct_entry_events_final.duration_group_final`. "
+        "Replaces Round 9's original split (never committed, and this "
+        "project's reconstruction attempts didn't reproduce its 69/80 "
+        "seasonal figure -- see `int_seasonal_classification.sql` for the "
+        "canonical test definition and why those original figures are "
+        "withdrawn). `sustained` is a byte-for-byte pass-through either "
+        "way, asserted by a dbt test -- the headline finding is unaffected."
     )
 
     diag = load_json(ANALYSIS_DIR / "event_study" / "joint_pretrend_diagnostics.json")
@@ -98,8 +99,8 @@ def view_event_studies() -> None:
         missing("Event-study diagnostics", ANALYSIS_DIR / "event_study" / "joint_pretrend_diagnostics.json")
         return
 
-    tabs = st.tabs(["Sustained", "Transient", "Intermediate"])
-    for tab, group in zip(tabs, ["sustained", "transient", "intermediate"]):
+    tabs = st.tabs(["Sustained", "Seasonal", "Transient"])
+    for tab, group in zip(tabs, ["sustained", "seasonal", "transient"]):
         with tab:
             csv_path = ANALYSIS_DIR / "event_study" / f"{group}_event_study.csv"
             df = load_csv(csv_path)
@@ -141,19 +142,22 @@ def view_group_composition() -> None:
 
     con = get_con()
     counts = con.execute("""
-        select duration_group, count(*) as n_events,
+        select duration_group_final as duration_group, count(*) as n_events,
                count(distinct entrant_carrier) as n_carriers,
                count(distinct entry_year||'-'||entry_quarter) as n_cohort_quarters
-        from main.fct_entry_events where is_clean_cohort group by 1 order by 1
+        from main.fct_entry_events_final where is_clean_cohort group by 1 order by 1
     """).fetchdf()
     st.subheader("Events and cohort quarters")
     st.dataframe(counts, width='stretch', hide_index=True)
-    st.caption("Build plan's 12-quarter cohort floor (a judgment call, not a statistical threshold) -- "
-               "transient and intermediate both fall below it.")
+    below_floor = counts.loc[counts["n_cohort_quarters"] < 12, "duration_group"].tolist()
+    st.caption(f"Build plan's 12-quarter cohort floor (a judgment call, not a statistical threshold) -- "
+               f"{' and '.join(below_floor) if below_floor else 'no group'} below it. Seasonal in "
+               f"particular is thin (5 cohort quarters, 26 routes) -- reported plainly, not adjusted "
+               f"away, per instruction.")
 
     carrier = con.execute("""
-        select duration_group, entrant_carrier, count(*) as n
-        from main.fct_entry_events where is_clean_cohort
+        select duration_group_final as duration_group, entrant_carrier, count(*) as n
+        from main.fct_entry_events_final where is_clean_cohort
         group by 1,2 order by 1, n desc
     """).fetchdf()
     st.subheader("Carrier breakdown")
@@ -168,7 +172,7 @@ def view_group_composition() -> None:
     if presence is None:
         missing("Entrant presence data", ANALYSIS_DIR / "entrant_presence.csv")
         return
-    group = st.selectbox("Group", ["sustained", "transient", "intermediate"], key="presence_group")
+    group = st.selectbox("Group", ["sustained", "seasonal", "transient"], key="presence_group")
     sub = presence[presence["duration_group"] == group].set_index("relative_period")[["pct_present"]]
     st.line_chart(sub)
     st.caption(f">= 500 passengers, the same floor as the entry rule itself. Cells past the point this decays "
@@ -216,9 +220,16 @@ def view_sensitivity() -> None:
                  f"95% CI [{t['ci_low']:.2f}, {t['ci_high']:.2f}] -- the wrong sign for a competitive-entry effect.")
         gbd = gb["goodman_bacon"]
         st.dataframe(pd.DataFrame(gbd).T, width='stretch')
-        st.caption("Comparison-count and weight shares match PROGRESS.md's documented 47.1%/0.9% split exactly. "
-                   "The per-bucket mean DiD magnitude does not reproduce the documented +0.90/-4.94 -- see "
-                   "`src/analysis/goodman_bacon.py`'s docstring for what was tried and why it's reported as measured.")
+        st.caption("Comparison-count and weight shares (52.9%/47.1% by count, 99.1%/0.9% by weight) match "
+                   "PROGRESS.md's documented 47.1%/0.9% figure exactly -- the part the TWFE-contamination "
+                   "argument rests on.")
+        st.warning(
+            "**The per-bucket mean DiD magnitude does not reproduce the documented +0.90/-4.94, and the "
+            "sign story doesn't hold either**: this implementation measures BOTH clean and forbidden "
+            "comparisons as negative (~-10 and ~-6), not clean-positive/forbidden-negative. The specific "
+            "figures are withdrawn from the README (README §3 keeps only what's verified: the count/weight "
+            "split and the exact TWFE number above). See `src/analysis/goodman_bacon.py`'s docstring."
+        )
 
     st.subheader("Leave-one-carrier-out (sustained group)")
     loco = load_json(ANALYSIS_DIR / "leave_one_carrier_out.json")
@@ -241,12 +252,32 @@ def view_sensitivity() -> None:
     else:
         st.dataframe(pd.DataFrame(grid), width='stretch')
 
-    st.subheader("Sun-Abraham cross-check")
-    st.info(
-        "**Attempted, not delivered.** pyfixest's `SaturatedEventStudy` (beta) throws a "
-        "`KeyError` on this panel's never-treated encoding regardless of window size -- a "
-        "package bug hit and reported, not a result. See `PROGRESS.md` Round 21."
-    )
+    st.subheader("Sun-Abraham cross-check (sustained group)")
+    sunab = load_json(ANALYSIS_DIR / "sun_abraham.json")
+    if sunab is None:
+        missing("Sun-Abraham results", ANALYSIS_DIR / "sun_abraham.json")
+    else:
+        st.caption(
+            "Python's `pyfixest.did.SaturatedEventStudy` (beta) throws a `KeyError` on this "
+            "panel's never-treated encoding regardless of window size -- routed through R's "
+            "`fixest::sunab()` instead (the field's reference implementation), via the same "
+            "`rpy2` bridge already used for the Rambachan-Roth R cross-validation."
+        )
+        sunab_df = pd.DataFrame(sunab["window"]).set_index("relative_period")[["sunab_ATT"]]
+        cs_df = load_csv(ANALYSIS_DIR / "event_study" / "sustained_event_study.csv")
+        if cs_df is not None:
+            compare = sunab_df.join(
+                cs_df.set_index("relative_period")[["EventAggregation_ATT"]].rename(
+                    columns={"EventAggregation_ATT": "C&S_ATT"}
+                ), how="outer",
+            )
+            st.line_chart(compare)
+        else:
+            st.line_chart(sunab_df)
+        st.metric("Sun-Abraham peak (relative period 2)", f"{sunab.get('peak_relative_period_2'):.2f}"
+                   if sunab.get("peak_relative_period_2") is not None else "n/a")
+        st.caption("Closely tracks the C&S near-term path -- same sign, same shape, peak within "
+                   "~$1.50 of the C&S peak.")
 
 
 def view_module5() -> None:

@@ -23,12 +23,27 @@ DESIGNATED_ENTRANTS = ["WN", "NK", "F9", "G4", "SY", "MX", "B6"]
 def leave_one_out(panel: pd.DataFrame, duration_group: str, db_path: Path) -> dict:
     import duckdb
     con = duckdb.connect(str(db_path), read_only=True)
-    route_carrier = con.execute("""
-        select distinct origin_metro, dest_metro, entrant_carrier
-        from main.fct_entry_events where is_clean_cohort
+    # Same "first clean entry" logic as build_panel.py, including the
+    # entrant_carrier tie-break -- a route can have >1 clean event from
+    # different carriers, and the earlier version of this function built
+    # carrier_of_route via a plain to_dict() with no ORDER BY, which
+    # silently kept whichever duplicate row DuckDB fetched last. That's
+    # the exact same class of non-determinism build_panel.py's tie-break
+    # fixed (PROGRESS.md Round 21) -- caught here because this script's
+    # output changed between runs. Must agree with build_panel.py's own
+    # cohort assignment, not an independent, differently-tie-broken one.
+    events = con.execute("""
+        select origin_metro, dest_metro, entrant_carrier, entry_year, entry_quarter
+        from main.fct_entry_events_final where is_clean_cohort
+        order by origin_metro, dest_metro, entrant_carrier, entry_year, entry_quarter
     """).fetchdf()
-    route_carrier["route_str"] = route_carrier["origin_metro"] + "->" + route_carrier["dest_metro"]
-    carrier_of_route = route_carrier.set_index("route_str")["entrant_carrier"].to_dict()
+    events["route_str"] = events["origin_metro"] + "->" + events["dest_metro"]
+    events["entry_quarter_index"] = (events["entry_year"] - 2015) * 4 + events["entry_quarter"]
+    first_clean = (
+        events.sort_values(["entry_quarter_index", "entrant_carrier"], kind="mergesort")
+        .groupby("route_str").first()
+    )
+    carrier_of_route = first_clean["entrant_carrier"].to_dict()
 
     results = {}
     _, full_diag = fit_event_study(panel, duration_group)

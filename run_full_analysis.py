@@ -43,6 +43,9 @@ def main() -> None:
     print("\nSkipping src.analysis.honest_did by default -- the C-LF method is "
           "slow (minutes, not seconds) per grid point. Run it manually:")
     print(f"  {PYTHON} -m src.analysis.honest_did")
+    print("\nSkipping src.analysis.sun_abraham_r by default -- requires R with the "
+          "fixest package installed (see README's Reproducibility section). Run manually:")
+    print(f"  {PYTHON} -m src.analysis.sun_abraham_r")
     print("\nSkipping src.extract.eval_summary -- requires the cached extraction "
           "results (data/cache/sec_edgar/*_results.json), not regenerated here. "
           "Run manually if that cache is populated:")

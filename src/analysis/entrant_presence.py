@@ -7,11 +7,11 @@ competition, which is why the "simple, overall" ATT (unweighted mean
 over each cohort's whole observed horizon) is not used as a headline
 number anywhere in this project.
 
-Until this round, this lived only as `sustained_presence.py` /
+Until Round 21, this lived only as `sustained_presence.py` /
 `sustained_presence_output.txt` -- an ad hoc script, run once, never
-committed (see PROGRESS.md Round 21, "the standing rule"). Generalized
-here to all three dbt-native duration groups (sustained/transient/
-intermediate), not just sustained.
+committed. Generalized to all three groups then; reads the canonical
+sustained/seasonal/transient grouping (`fct_entry_events_final.
+duration_group_final`) as of Round 22 -- see PROGRESS.md.
 """
 from __future__ import annotations
 
@@ -31,8 +31,9 @@ def compute_presence_by_group(db_path: Path = DEFAULT_DB_PATH) -> pd.DataFrame:
     con = duckdb.connect(str(db_path), read_only=True)
 
     events = con.execute("""
-        select origin_metro, dest_metro, entrant_carrier, entry_quarter_index, duration_group
-        from main.fct_entry_events
+        select origin_metro, dest_metro, entrant_carrier, entry_quarter_index,
+               duration_group_final as duration_group
+        from main.fct_entry_events_final
         where is_clean_cohort
     """).fetchdf()
 

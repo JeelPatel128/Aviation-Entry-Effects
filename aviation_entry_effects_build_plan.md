@@ -150,16 +150,22 @@ Designated entrants: Southwest (WN), Spirit (NK), Frontier (F9), Allegiant (G4),
 > target. **What was actually built instead**: raw files land locally
 > (cache-first, `data/raw/`, `data/cache/`), and the warehouse layer is
 > **dbt against a local DuckDB file** (`dbt/aviation_dev.duckdb`) end to
-> end — staging, intermediate, and marts, all 135 models passing, 139
-> automated data-quality tests (`not_null`, `not_blank`, uniqueness,
-> range checks, cross-source reconciliation against FRED's `ENPLANE`
-> series). The SQL itself was written engine-neutrally on purpose
+> end — staging, intermediate, and marts (16 models), 151 of 155
+> automated data-quality tests passing (`not_null`, `not_blank`,
+> uniqueness, range checks, cross-source reconciliation against FRED's
+> `ENPLANE` series; 4 documented warns, 0 errors — updated 2026-08-19,
+> Round 22, from the original 135/139 after the seasonal-classification
+> models and their tests were added). The SQL itself was written engine-neutrally on purpose
 > (`percentile_cont`, `raw_source`, `is_covid_quarter` macros with no
-> DuckDB-specific syntax baked in), so a BigQuery cutover remains a
-> target-config change, not a rewrite, if a GCP project is ever
-> provisioned — but as shipped, this is a **DuckDB warehouse**, not a
-> BigQuery one, and every mention of BigQuery elsewhere in this
-> document describes the original plan, not what was delivered.
+> DuckDB-specific syntax baked in) — a deliberate design property of
+> this codebase, not an unfinished migration: a warehouse cutover to a
+> different engine would be a target-config change, not a model
+> rewrite, and that portability stands on its own regardless of whether
+> any such cutover ever happens. **Closed, 2026-08-19: GCP will not be
+> provisioned.** As shipped and as it will remain, this is a **DuckDB
+> warehouse**, not a BigQuery one, and every mention of BigQuery
+> elsewhere in this document describes the original plan, not what was
+> delivered.
 
 **Acceptance criteria**
 - Every expected quarter present, no gaps
@@ -719,7 +725,7 @@ produce a decision.**
 
 ## Skills this puts on your resume that are not there now
 
-Staggered difference-in-differences, event study design, placebo and sensitivity testing, Goodman-Bacon decomposition, dbt, engine-neutral SQL modeling against DuckDB (BigQuery-portable by design, not delivered — see the Module 1 amendment), automated data quality testing, LLM structured extraction, LLM evaluation methodology.
+Staggered difference-in-differences, event study design, placebo and sensitivity testing, Goodman-Bacon decomposition, dbt, engine-neutral SQL modeling against a portable DuckDB warehouse (BigQuery-portable by design — see the Module 1 amendment; GCP itself was never provisioned, closed 2026-08-19), automated data quality testing, LLM structured extraction, LLM evaluation methodology.
 
 > Amended 2026-08-19: "scenario modeling under uncertainty" is no longer
 > an accurate description of Module 6 (rebuilt as a results explorer,
@@ -732,6 +738,6 @@ Staggered difference-in-differences, event study design, placebo and sensitivity
 
 1. **DB1B fare outliers will wreck your first estimates.** The cleaning rules above exist for a reason. Plot the fare distribution before and after filtering every single time.
 2. **Your first treatment rule will flag events that never happened.** That is why hand-validation is an acceptance criterion and not a suggestion.
-3. ~~**BigQuery free tier will run out** if you scan the full table repeatedly. Partition, cluster, and always filter on the partition column in development.~~ **Moot as built, 2026-08-19**: GCP was never provisioned, so this never came up in practice — the project ran entirely on local DuckDB instead (see the Module 1 amendment). Left here as a real risk for anyone who does provision GCP and cut over the `bigquery` target.
+3. ~~**BigQuery free tier will run out** if you scan the full table repeatedly. Partition, cluster, and always filter on the partition column in development.~~ **Closed as moot, 2026-08-19**: GCP was never provisioned and will not be — the project ran, and remains, entirely on local DuckDB (see the Module 1 amendment).
 4. **`differences` and similar packages have rough edges.** Budget half a day for dependency friction. Have the `rpy2` fallback ready.
 5. **Pre-trends may fail on your first specification.** This is normal and it is information, not failure. Usually it means the control pool needs tighter matching.
