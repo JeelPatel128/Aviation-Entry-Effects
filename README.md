@@ -1,5 +1,27 @@
 # Competitive Entry Effects in US Domestic Aviation
 
+This project asks whether incumbent airlines cut fares when a low-cost
+carrier starts flying a route nonstop, and answers it with a staggered-
+adoption difference-in-differences design (Callaway & Sant'Anna 2021)
+against ten years of BTS fare, capacity, and schedule data, all modeled
+in a dbt/DuckDB warehouse with 155 automated data-quality tests. The
+headline finding — a real, economically large near-term fare decline
+for sustained entry, peaking near $22 two quarters in — is reported in
+the same breath as the evidence against it: a formal pre-trend test
+that rejects flatness, and a sensitivity analysis showing the result
+isn't robust to even a modest violation of the identifying assumption,
+so every magnitude here is an upper bound, not a settled estimate. A
+companion module tests whether carriers' SEC-filing language predicts
+which entries turn out to persist, using LLM-based extraction over a
+hand-labeled evaluation set — and closes on a documented negative
+result: the extraction wasn't accurate enough to support the intended
+join, so it isn't reported as a finding. Every number here traces to
+committed, tested code; the whole pipeline reproduces end to end from
+a fresh clone with one command (`python run_pipeline.py`); and a
+results explorer (Streamlit) shows the evidence and its limits rather
+than issuing a recommendation. See [§6](#6-reproducibility) for how to
+run it and `PROGRESS.md` for the complete module-by-module status.
+
 ## 1. The question
 
 When a low-cost carrier (LCC) starts flying a US domestic route
@@ -101,33 +123,40 @@ adoption, canonical TWFE effectively uses *already-treated* units as
 part of the control group for *later*-treated units — comparisons
 [Goodman-Bacon (2021)](https://doi.org/10.1016/j.jeconom.2021.03.014)
 calls "forbidden," because they can carry the wrong sign if treatment
-effects change over time (as this project's do: economically large
-near-term, fading by +8 quarters). This isn't a theoretical concern
-here — it was checked directly, with a committed, tested implementation
-(`src/analysis/goodman_bacon.py`). **The plain TWFE estimate on this
+effects change over time, which is the literature's well-established
+account of why staggered-adoption TWFE can fail and part of why C&S is
+this project's estimator of choice. **The plain TWFE estimate on this
 data is +7.00 (SE 2.31, 95% CI [2.47, 11.53])** — the wrong sign for a
-competitive-entry effect, and a result this project's own earlier
-Goodman-Bacon decomposition explains: of 289 pairwise cohort
-comparisons, 47.1% are "forbidden" by Goodman-Bacon's definition
-(carrying only 0.9% of the decomposition's weight, since a handful of
-early-vs-late cohort comparisons are swamped by every cohort's
-comparison against the much larger never-treated pool) — both figures
-verified to match exactly on re-implementation. **What did not survive
-re-implementation: the specific claim that clean comparisons average
-positive and forbidden comparisons average negative.** A fresh,
-committed run of the same decomposition measures both clean and
-forbidden comparisons as negative on average — a real, reported
-disagreement with the earlier ad hoc script's number, not a rounding
-difference, and the specific magnitudes are withdrawn rather than
-restated with unwarranted precision (`goodman_bacon.py`'s docstring has
-what was tried). The exact TWFE number and the count/weight split are
-what's verified and reported here; the sign story is not. This is
-consistent with, not a challenge to, the rest of this section: TWFE
-still produces the wrong sign, C&S still produces the theoretically
-correct, checkable estimator for this setting, and an earlier round of
-this project separately confirmed TWFE's headline number only *looked*
-reasonable next to a full-horizon C&S average by coincidence, not
-because TWFE was working correctly (full mechanism in `PROGRESS.md`
+competitive-entry effect, disagreeing with the C&S sustained-group
+estimate ([§2](#2-headline-finding)). **That disagreement is real and
+reproducible** (`src/analysis/goodman_bacon.py::fit_twfe`, a standard,
+correctly-specified regression, checked directly). **This project's own
+attempt to empirically demonstrate the Goodman-Bacon mechanism behind
+it is withdrawn, not reported as a result.** A Goodman-Bacon
+decomposition is a weighted average of pairwise 2×2 DiD comparisons
+that must reconstruct the TWFE coefficient it decomposes — that
+identity is what makes the decomposition meaningful, not just a pile of
+numbers. Checked directly: the weighted sum of this implementation's
+comparison buckets is **−10.08**, against a TWFE of **+7.00** — a
+17-point gap, not rounding noise. The approximate weighting scheme
+used (`n_A × n_B × n_periods`, documented from the start as a
+simplification of Bacon's exact variance-based weight) does not
+preserve the identity that makes a Goodman-Bacon decomposition a
+decomposition, so nothing about it — bucket magnitudes, sign story, or
+the comparison-count/weight split — is reported here. **What this
+leaves**: TWFE gives the wrong-signed, unreliable estimate the
+literature predicts it can give under staggered adoption with
+time-varying effects (this project's own effects fade from a large
+near-term decline toward zero by +8 quarters, textbook conditions for
+the failure Goodman-Bacon describes); C&S gives the theoretically
+appropriate, directly checkable estimator for this exact setting. The
+mechanism is cited to the literature, not re-derived by this project's
+own empirical decomposition, which failed its own arithmetic and was
+withdrawn rather than kept for the parts that happened to look right.
+Separately, an earlier round of this project confirmed TWFE's headline
+number only *looked* reasonable next to a full-horizon C&S average by
+coincidence, not because TWFE was working correctly (full mechanism in
+`PROGRESS.md`
 Round 9).
 
 **Why nonstop-only** ([§1](#1-the-question)): connecting-itinerary LCC
@@ -139,38 +168,73 @@ not a carrier starting to fly the route.
 quarter of clean entry events don't sustain minimal passenger volume
 past the first year — this was confirmed to be a real, distinct
 phenomenon (not thin markets: the pattern persists even in large,
-well-established markets) and further split into two distinct
-sub-phenomena: **seasonal** entry (volume cycles on and off — real
-recurring leisure-season service, confirmed by its own entrant-presence
-rate: 16–25% present in off-season quarters vs. 75–93% in on-season
-ones) and **transient** entry (drops and stays below threshold
-permanently, or never showed a clean seasonal pattern). Pooling all
-three would produce a single coefficient that fades over the post-entry
-window for two entirely different reasons (seasonal cycling and
-permanent exit) mixed with the real, persistent competitive effect from
-sustained entry — exactly the composition artifact the project's own
-cohort-count panels exist to expose. The three groups are estimated
-separately; `sustained` (160 of 319 clean events) carries the headline
-finding above and is entirely unaffected by anything in this paragraph
-(a dbt test asserts this exactly — see [§6](#6-reproducibility)).
-**The seasonal/transient split itself was rebuilt in Round 22**: the
-original classification (69 of 80 "intermediate" events seasonal) was
-an ad hoc script, never committed, and this project's reconstruction
-attempts didn't reproduce that figure — so a canonical version was
-built as committed, tested dbt models (`int_seasonal_classification.sql`,
+well-established markets), and that "intermediate" bucket contains two
+*structurally different treatment paths*, not just two subjective
+labels for the same underlying pattern: entrants who return annually
+(**seasonal** — the entrant is present again at relative periods 4 and
+8, not just briefly at entry) and entrants who exit and stay gone
+(**transient**). **The reason to split them is mechanical, not
+prevalence-based**: pooling a route where the entrant comes back at +4
+and +8 with one where it never returns makes the pooled relative-period
+coefficient uninterpretable at exactly those periods — it isn't
+measuring "the effect of entry that has faded by then" for one group
+and "the effect of entry that's still fully present" for the other, it's
+averaging two different treatment states at the same relative period
+and calling the average a single number. That composition problem holds
+regardless of how many events end up in each bucket. Confirmed directly
+via each group's own entrant-presence rate, not assumed: seasonal
+events run 16–25% present in off-season quarters vs. 75–93% in
+on-season ones (a real oscillation, not noise) — but under the
+canonical classification (below), **only 29 of 80 "intermediate"
+events (36.2%) are seasonal; 51 (63.8%) show no clean seasonal pattern
+and are transient by elimination.** The split does not rest on seasonal
+being the dominant pattern in the intermediate bucket — it isn't — it
+rests on the two treatment paths being different enough that averaging
+them at relative periods 4 and 8 specifically would misrepresent both.
+The three groups are estimated separately; `sustained` (160 of 319
+clean events) carries the headline finding above and is entirely
+unaffected by anything in this paragraph (a dbt test asserts this
+exactly — see [§6](#6-reproducibility)).
+
+**The seasonal/transient split itself was rebuilt in Round 22, and the
+original justification for it is withdrawn along with the original
+numbers.** The original classification claimed 69 of 80 (86%)
+intermediate events were seasonal — "a coherent phenomenon, not a
+residual bucket" — and that prevalence was the stated reason for
+splitting at all. That script was ad hoc, never committed, and this
+project's reconstruction attempts didn't reproduce the 69/80 figure (six
+variants landed at 22–32/80) — so a canonical version was built as
+committed, tested dbt models (`int_seasonal_classification.sql`,
 `fct_entry_events_final.sql`) instead of continuing to chase an
-unrecoverable number. Under that canonical definition, **seasonal is a
-thin group — 29 events, 26 routes, 6 cohort quarters, below this
-project's own 12-quarter cohort floor** — reported plainly rather than
-adjusted away; `transient` (130 events, 118 routes, 12 cohort quarters)
-sits right at the floor. **This grouping uses post-entry information**
-(does the entrant still have volume 2–4 quarters later, and does it
-show a seasonal pattern in the following 8 quarters) to classify an
-event, which makes it descriptive heterogeneity by realized entry
-duration, not an exogenous, pre-treatment design — stated here because
-it affects how the headline finding should be read: "sustained entry
-produces a larger fare effect" is a comparison across *realized* groups,
-not a randomized contrast on duration itself.
+unrecoverable number, and the canonical result is 29/80 (36.2%), not
+86%. **The split survives on the mechanical argument above, which does
+not depend on seasonal being the majority pattern — the original
+prevalence-based justification does not survive and is not restated.**
+
+**Seasonal's results should not be interpreted as a third estimated
+finding.** 29 events, 26 routes, **5 cohort quarters against this
+project's own 12-quarter floor** — a genuinely underpowered group, not
+a null result. Its joint pre-trend test fails to reject (p=0.0788), and
+that number reflects low power, not evidence of flat pre-trends; every
+coefficient in its event study carries a standard error of $6–17,
+several times the coefficient magnitudes themselves. The taxonomy (this
+paragraph) and the entrant-presence oscillation (previous paragraph)
+are reported descriptively because they're directly observed, sample-
+size-independent facts; the *event-study coefficients* for `seasonal`
+are shown in [§6](#6-reproducibility)'s results explorer for
+completeness, not as a result this README asks a reader to draw a
+conclusion from. `transient` (130 events, 118 routes, **12 cohort
+quarters — exactly at the floor**) is on firmer footing but still
+worth reading with the floor in mind.
+
+**This grouping uses post-entry information** (does the entrant still
+have volume 2–4 quarters later, and does it show a seasonal pattern in
+the following 8 quarters) to classify an event, which makes it
+descriptive heterogeneity by realized entry duration, not an exogenous,
+pre-treatment design — stated here because it affects how the headline
+finding should be read: "sustained entry produces a larger fare effect"
+is a comparison across *realized* groups, not a randomized contrast on
+duration itself.
 
 ---
 
@@ -191,7 +255,7 @@ code either — a further instance of the same gap, not separately
 solved here. On the diagonal-covariance approximation this project's
 own committed script (`event_study.py`) uses and explicitly flags as an
 approximation: **transient rejects at p<0.0001**, **seasonal fails to
-reject at p=0.0788** (n=26 routes, 6 cohort quarters — likely
+reject at p=0.0788** (n=26 routes, 5 cohort quarters — likely
 underpowered to reject anything, not evidence of flat pre-trends).
 Pre-period coefficients alternate in sign rather than drifting
 monotonically in any group (4 of 12 individually significant across the
@@ -591,7 +655,30 @@ each is in `PROGRESS.md`'s amendment log; the headline changes:
   explicit reasoning, and the original figures were withdrawn outright.
   The headline finding was checked, not assumed, to be unaffected: the
   sustained group is a byte-for-byte pass-through, asserted by a dbt
-  test and confirmed by an identical six-decimal-place re-run.
+  test and confirmed by an identical six-decimal-place re-run. The
+  *justification* for the split was rewritten too, not just the count:
+  the original case rested on seasonal being 86% of the "intermediate"
+  bucket (a prevalence argument that no longer holds at 36.2%); the
+  current case is mechanical — pooling a route where the entrant
+  returns at relative periods 4 and 8 with one where it never returns
+  makes the pooled coefficient uninterpretable at exactly those
+  periods, regardless of how many events land in each bucket.
+- **The Goodman-Bacon decomposition was withdrawn entirely after
+  failing its own defining identity** ([§3](#3-identification-strategy)).
+  A Goodman-Bacon decomposition's bucket-weighted average must
+  reconstruct the TWFE coefficient it decomposes; this project's
+  committed implementation's weighted sum (−10.08) did not reconstruct
+  its own TWFE fit (+7.00) — a 17-point gap, checked directly rather
+  than assumed to be close enough. An earlier round had kept the exact
+  comparison-count and weight-share figures as "verified" while only
+  flagging the per-bucket magnitudes as unreproduced; that position
+  didn't survive checking the one property that makes a decomposition
+  meaningful in the first place, so the whole thing — not just the
+  parts that looked wrong — was withdrawn. The TWFE-vs-C&S sign
+  disagreement itself is untouched: it's a real, reproducible fact
+  about this data, and its explanation now comes from the Goodman-Bacon
+  (2021) literature directly rather than this project's own failed
+  attempt to demonstrate the mechanism empirically.
 
 See `aviation_entry_effects_build_plan.md` for full module-by-module
 scope and `PROGRESS.md` for the complete build history, every design

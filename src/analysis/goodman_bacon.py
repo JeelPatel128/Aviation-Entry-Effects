@@ -24,18 +24,31 @@ Comparisons are weighted by `n_A * n_B * n_periods`, `n_periods` being
 the comparison window's length in quarters -- consistent with the
 original's documented weighting choice.
 
-**What matches, what doesn't (checked, not assumed).** TWFE reproduces
-exactly: ATT=7.00, SE=2.31, 95% CI [2.47, 11.53]. The comparison
-*structure* reproduces exactly too: 17 distinct cohort-quarters, 289
-total pairwise comparisons, split 153 clean / 136 forbidden -- 52.9%/
-47.1% by raw count, matching PROGRESS.md's "47.1% of all 289 pairwise
-comparisons" precisely. What does NOT reproduce is the per-bucket mean
-DiD magnitude: this script measures clean/forbidden averages that
-differ from PROGRESS.md's documented +0.90/-4.94 (several window
-conventions were tried; forbidden lands close, -4 to -6, but clean does
-not converge to near-zero under any of them). The original's exact
-period-averaging convention for the clean bucket isn't recoverable from
-its prose description -- reported as measured, not adjusted to match.
+**WITHDRAWN, Round 23: this decomposition fails its own defining
+identity.** A Goodman-Bacon decomposition is a weighted average of 2x2
+DiD comparisons that must reconstruct the TWFE coefficient it
+decomposes -- that identity is what makes "TWFE is a weighted average
+of these comparisons, some of them forbidden" a meaningful claim rather
+than just a pile of unrelated numbers. Checked directly (`main()` prints
+this every run): the weighted sum of every bucket's DiD here is
+**-10.08**; TWFE on the same sample, same outcome, same regression is
+**+7.00**. A 17-point gap, not rounding noise. Root cause: the
+`n_A * n_B * n_periods` weighting used here (described above) was
+always documented as "a simplification of Bacon's exact variance-based
+weight, not a re-derivation of the closed-form formula" -- that
+simplification is not just imprecise, it does not preserve the
+identity that makes a Goodman-Bacon decomposition a decomposition.
+**Nothing about the decomposition -- bucket magnitudes, sign story, or
+the 47.1%/0.9% weight split -- is reported as a result anywhere in this
+project.** `fit_twfe()` is unaffected by this and remains reported: it
+is a standard, correctly-specified two-way fixed-effects regression,
+independent of the decomposition attempted alongside it. See
+`PROGRESS.md` Round 23 and README §3 for what's said about the TWFE-
+vs-C&S sign disagreement without the (withdrawn) decomposition's
+explanation for it.
+
+Original attempt, kept below for the record of what was tried, not as
+a working method:
 """
 from __future__ import annotations
 
@@ -167,7 +180,7 @@ def main() -> None:
           f"95% CI [{twfe['ci_low']:.2f}, {twfe['ci_high']:.2f}]")
 
     print("\n" + "=" * 80)
-    print("STEP 1b: Goodman-Bacon decomposition (documented simplification -- see docstring)")
+    print("STEP 1b: Goodman-Bacon decomposition -- IDENTITY CHECK (Round 23)")
     print("=" * 80)
     df, summary = goodman_bacon_decomposition(panel)
     for t in ("clean", "forbidden"):
@@ -175,7 +188,31 @@ def main() -> None:
         print(f"{t.upper():>10}: n={s['n_comparisons']} ({s['raw_count_share']}% by raw count, "
               f"{s['weighted_share']}% by weight), weighted mean DiD = {s['weighted_mean_did']:.2f}")
 
-    out = {"twfe": twfe, "goodman_bacon": summary}
+    weighted_sum = float(np.average(df["did"], weights=df["weight"]))
+    identity_gap = weighted_sum - twfe["att"]
+    print(f"\nA Goodman-Bacon decomposition's bucket-weighted average must equal the TWFE")
+    print(f"coefficient it decomposes -- that identity is the whole point.")
+    print(f"  Weighted sum of all bucket DiDs: {weighted_sum:.2f}")
+    print(f"  TWFE (same sample, same outcome, same regression this decomposes): {twfe['att']:.2f}")
+    print(f"  Gap: {identity_gap:.2f}")
+    identity_holds = abs(identity_gap) < 1.0  # tolerance: rounding/window noise, not a 17-point gap
+    print(f"  {'RECONCILES' if identity_holds else 'DOES NOT RECONCILE'} -- "
+          f"{'bucket signs are surprising but the arithmetic is sound' if identity_holds else 'the approximate weighting scheme does not reconstruct the regression it claims to decompose'}.")
+    if not identity_holds:
+        print("\n  WITHDRAWN: the decomposition (bucket magnitudes AND the 47.1%/0.9% weight")
+        print("  split) is not reported as a result anywhere -- see README/PROGRESS.md Round 23.")
+        print("  TWFE itself is unaffected and remains reported.")
+
+    out = {
+        "twfe": twfe,
+        "goodman_bacon_decomposition": {
+            "status": "reconciles" if identity_holds else "WITHDRAWN -- fails its own identity, not reported as a result",
+            "weighted_sum_of_buckets": weighted_sum,
+            "twfe_att": twfe["att"],
+            "identity_gap": identity_gap,
+            "bucket_summary_for_diagnostic_purposes_only": summary,
+        },
+    }
     args.out_path.parent.mkdir(parents=True, exist_ok=True)
     with open(args.out_path, "w") as f:
         json.dump(out, f, indent=2)

@@ -30,16 +30,24 @@ MAX_RELATIVE_PERIOD = 37  # study window is 42 quarters; latest clean cohort's m
 def compute_presence_by_group(db_path: Path = DEFAULT_DB_PATH) -> pd.DataFrame:
     con = duckdb.connect(str(db_path), read_only=True)
 
+    # Explicit ORDER BY on both fetches (Round 22 sweep, PROGRESS.md): not
+    # currently load-bearing here (every downstream step is an
+    # order-independent aggregation -- mean/count, no .first()/.to_dict()
+    # duplicate-key collapse), but kept consistent with every other
+    # script's query after two real bugs elsewhere turned out to depend
+    # on exactly this kind of unordered fetch.
     events = con.execute("""
         select origin_metro, dest_metro, entrant_carrier, entry_quarter_index,
                duration_group_final as duration_group
         from main.fct_entry_events_final
         where is_clean_cohort
+        order by origin_metro, dest_metro, entrant_carrier, entry_quarter_index
     """).fetchdf()
 
     presence = con.execute("""
         select origin_metro, dest_metro, carrier as entrant_carrier, year, quarter, passengers
         from main.int_carrier_presence
+        order by origin_metro, dest_metro, carrier, year, quarter
     """).fetchdf()
     presence["quarter_index"] = (presence["year"] - 2015) * 4 + presence["quarter"]
 

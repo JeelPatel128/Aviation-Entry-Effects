@@ -86,12 +86,16 @@ def view_event_studies() -> None:
     st.caption(
         "Canonical grouping (PROGRESS.md Round 22): sustained / seasonal / "
         "transient, from `fct_entry_events_final.duration_group_final`. "
-        "Replaces Round 9's original split (never committed, and this "
-        "project's reconstruction attempts didn't reproduce its 69/80 "
-        "seasonal figure -- see `int_seasonal_classification.sql` for the "
-        "canonical test definition and why those original figures are "
-        "withdrawn). `sustained` is a byte-for-byte pass-through either "
-        "way, asserted by a dbt test -- the headline finding is unaffected."
+        "The split is justified mechanically, not by prevalence: pooling a "
+        "route where the entrant returns at relative periods 4 and 8 with "
+        "one where it never returns makes the pooled coefficient "
+        "uninterpretable at exactly those periods, regardless of how many "
+        "events land in each bucket. (Round 9's original split claimed 86% "
+        "of 'intermediate' events were seasonal and used that prevalence as "
+        "the reason to split -- never committed, not reproduced, withdrawn; "
+        "the canonical figure is 36.2%. See `int_seasonal_classification.sql` "
+        "docstring.) `sustained` is a byte-for-byte pass-through either way, "
+        "asserted by a dbt test -- the headline finding is unaffected."
     )
 
     diag = load_json(ANALYSIS_DIR / "event_study" / "joint_pretrend_diagnostics.json")
@@ -111,13 +115,26 @@ def view_event_studies() -> None:
             d = diag[group]
             c1, c2, c3 = st.columns(3)
             c1.metric("Routes", d["n_routes"])
-            c2.metric("Cohort quarters", d["n_cohort_quarters"])
+            c2.metric("Cohort quarters", d["n_cohort_quarters"], "below the 12Q floor" if d["n_cohort_quarters"] < 12 else None,
+                      delta_color="inverse" if d["n_cohort_quarters"] < 12 else "off")
             c3.metric(
                 "Joint pre-trend (diagonal approx.)",
                 f"p={d['joint_pretrend_p']:.4f}",
                 "REJECTS at 5%" if d["joint_pretrend_rejects_5pct"] else "fails to reject",
                 delta_color="inverse",
             )
+
+            if group == "seasonal":
+                st.error(
+                    "**Do not interpret these coefficients as a third estimated finding.** "
+                    f"{d['n_routes']} routes, {d['n_cohort_quarters']} cohort quarters against this "
+                    "project's own 12-quarter floor -- genuinely underpowered, not a null result. "
+                    "The joint pre-trend test failing to reject (shown above) reflects low power, "
+                    "not evidence of flat pre-trends. Every coefficient below carries a standard "
+                    "error several times its own magnitude. Shown for completeness, not as a result "
+                    "to draw a conclusion from.",
+                    icon="🚫",
+                )
 
             chart_df = df.set_index("relative_period")[["EventAggregation_ATT"]].rename(
                 columns={"EventAggregation_ATT": "ATT ($, real 2015 Q1)"}
@@ -210,25 +227,28 @@ def view_sensitivity() -> None:
                 for g, d in diag.items()]
         st.dataframe(pd.DataFrame(rows), width='stretch', hide_index=True)
 
-    st.subheader("Goodman-Bacon decomposition and plain TWFE")
+    st.subheader("Plain TWFE")
     gb = load_json(ANALYSIS_DIR / "goodman_bacon.json")
     if gb is None:
-        missing("Goodman-Bacon decomposition", ANALYSIS_DIR / "goodman_bacon.json")
+        missing("TWFE result", ANALYSIS_DIR / "goodman_bacon.json")
     else:
         t = gb["twfe"]
         st.write(f"**Plain TWFE**: ATT = {t['att']:.2f}, SE = {t['se']:.2f}, "
-                 f"95% CI [{t['ci_low']:.2f}, {t['ci_high']:.2f}] -- the wrong sign for a competitive-entry effect.")
-        gbd = gb["goodman_bacon"]
-        st.dataframe(pd.DataFrame(gbd).T, width='stretch')
-        st.caption("Comparison-count and weight shares (52.9%/47.1% by count, 99.1%/0.9% by weight) match "
-                   "PROGRESS.md's documented 47.1%/0.9% figure exactly -- the part the TWFE-contamination "
-                   "argument rests on.")
-        st.warning(
-            "**The per-bucket mean DiD magnitude does not reproduce the documented +0.90/-4.94, and the "
-            "sign story doesn't hold either**: this implementation measures BOTH clean and forbidden "
-            "comparisons as negative (~-10 and ~-6), not clean-positive/forbidden-negative. The specific "
-            "figures are withdrawn from the README (README §3 keeps only what's verified: the count/weight "
-            "split and the exact TWFE number above). See `src/analysis/goodman_bacon.py`'s docstring."
+                 f"95% CI [{t['ci_low']:.2f}, {t['ci_high']:.2f}] -- the wrong sign for a competitive-entry effect, "
+                 f"disagreeing with the C&S sustained-group estimate above. This regression is verified "
+                 f"correct on its own terms.")
+        st.error(
+            "**The Goodman-Bacon decomposition attempted alongside this TWFE regression is withdrawn, "
+            "not shown.** A Goodman-Bacon decomposition is a weighted average of 2x2 DiD comparisons that "
+            "must sum back to the TWFE coefficient it decomposes -- that is the identity that makes the "
+            "decomposition meaningful. Checked directly: this implementation's weighted sum of bucket "
+            "DiDs is **-10.08**, against a TWFE of **+7.00** -- the identity fails by 17 points, not a "
+            "rounding gap. The approximate weighting scheme used here (documented as a simplification, "
+            "not the exact variance-based Bacon weights) does not reconstruct the regression it claims to "
+            "decompose, so nothing about it -- including the 47.1%/0.9% comparison-weight split -- is "
+            "reported as a result. Recorded as attempted, not delivered. See "
+            "`src/analysis/goodman_bacon.py`'s docstring for the full check.",
+            icon="🚫",
         )
 
     st.subheader("Leave-one-carrier-out (sustained group)")

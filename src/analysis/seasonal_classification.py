@@ -65,6 +65,7 @@ def classify_intermediate_events(db_path: Path = DEFAULT_DB_PATH) -> pd.DataFram
     presence = con.execute("""
         select origin_metro, dest_metro, carrier as entrant_carrier, year, quarter, passengers
         from main.int_carrier_presence
+        order by origin_metro, dest_metro, entrant_carrier, year, quarter
     """).fetchdf()
 
     rows = []
